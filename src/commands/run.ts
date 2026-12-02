@@ -9,11 +9,11 @@ import { loadAndValidateEnv } from '../utils/env';
 import logger, { setLogLevel } from '../utils/logger';
 import { buildTestRunManifest, buildTestRunManifestWithVolumeClaim } from '../utils/testRunManifestBuilder';
 import { saveLastRun } from '../utils/lastRunStore';
-import { K6StageMetrics, K6ScenarioOptions, K6ScenarioMetrics, K6InspectResult } from "../types/script.types";
+import { analyzeScript, MAX_ITERATION_DURATION } from '../utils/scenarioMetrics';
+import { K6ScenarioMetrics } from "../types/script.types";
 import type { HookContext } from '../services/hooks.service';
 
 const DEFAULT_VUS_PER_POD = 200;
-const MAX_ITERATION_DURATION = 30;
 
 function listTestFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) {
@@ -138,11 +138,13 @@ export async function runTest(scriptPath: string, options: RunOptions) {
         }
         const inspectResult = await scriptService.inspectScript(scriptPath, envVars);
         const scenarioMetrics: K6ScenarioMetrics[] = await analyzeScript(inspectResult);
-        if (scenarioMetrics) {
-          const estimatedTotalIterations = scenarioMetrics.reduce((sum, metrics) => sum + (metrics?.totalIterations ?? 0), 0);
-          const totalRecommendedMaxVUs = scenarioMetrics.reduce((sum, metrics) => sum + (metrics?.recommendedMaxVUs ?? 0), 0);
+        if (scenarioMetrics.length === 0) {
+          logger.warn('No supported scenarios found (ramping-arrival-rate, constant-arrival-rate). Running test without smart adjustments.');
+        } else {
+          const estimatedTotalIterations = scenarioMetrics.reduce((sum, metrics) => sum + metrics.totalIterations, 0);
+          const totalRecommendedMaxVUs = scenarioMetrics.reduce((sum, metrics) => sum + metrics.recommendedMaxVUs, 0);
           const parallelism = Math.ceil(totalRecommendedMaxVUs / (options.defaultVusPerPod)) || 1;
-          const peakTps = scenarioMetrics.reduce((max, metrics) => Math.max(max, metrics?.peakTps ?? 0), 0);
+          const peakTps = scenarioMetrics.reduce((max, metrics) => Math.max(max, metrics.peakTps), 0);
 
           config.parallelism = parallelism;
 
@@ -207,101 +209,4 @@ export async function runTest(scriptPath: string, options: RunOptions) {
   } catch (error) {
     logger.error(`Error running test: ${error instanceof Error ? error.message : String(error)}`);
   }
-}
-
-async function analyzeScript(inspectResult: K6InspectResult): Promise<K6ScenarioMetrics[]> {
-  if (!inspectResult.scenarios) {
-    logger.info('No scenarios found in the script. Smart analysis cannot be performed.');
-    return [];
-  }
-  const allMetrics: K6ScenarioMetrics[] = Object.entries(inspectResult.scenarios).map(([name, scenario]) => {
-    return calculateScenarioMetrics(name, scenario) as K6ScenarioMetrics;
-  });
-  return allMetrics;
-}
-
-function calculateScenarioMetrics(
-  name: string,
-  scenario: K6ScenarioOptions,
-  avgIterationDurationSeconds: number = MAX_ITERATION_DURATION,
-  safetyFactor: number = 1.2
-): K6ScenarioMetrics | null {
-  if (scenario.executor !== 'ramping-arrival-rate') {
-    return null;
-  }
-  if (!scenario.stages || scenario.stages.length === 0) {
-    return null;
-  }
-  const timeUnitSeconds = parseTimeUnitToSeconds(scenario.timeUnit);
-  let previousRate = scenario.startRate ?? 0;
-  let peakTps = previousRate / timeUnitSeconds;
-  let totalIterations = 0;
-  const stageMetrics: K6StageMetrics[] = scenario.stages.map((stage, index) => {
-    const durationSeconds = parseDurationToSeconds(stage.duration);
-    const fromTps = previousRate / timeUnitSeconds;
-    const toTps = stage.target / timeUnitSeconds;
-    const avgTps = (fromTps + toTps) / 2;
-    const estimatedIterations = avgTps * durationSeconds;
-    totalIterations += estimatedIterations;
-    peakTps = Math.max(peakTps, toTps);
-    const requiredVUsAtTarget = toTps * avgIterationDurationSeconds;
-    const recommendedVUsAtTarget = requiredVUsAtTarget * safetyFactor;
-    previousRate = stage.target;
-    return {
-      stageIndex: index + 1,
-      duration: stage.duration,
-      durationSeconds,
-      fromTps,
-      toTps,
-      avgTps,
-      estimatedIterations,
-      requiredVUsAtTarget,
-      recommendedVUsAtTarget,
-    };
-  });
-  const requiredMaxVUs = peakTps * avgIterationDurationSeconds;
-  const recommendedMaxVUs = requiredMaxVUs * safetyFactor;
-  return {
-    name,
-    peakTps,
-    totalIterations,
-    requiredMaxVUs,
-    recommendedMaxVUs,
-    stageMetrics,
-  };
-}
-
-function parseDurationToSeconds(duration: string): number {
-  const regex = /(\d+)(ms|s|m|h)/g;
-  let match: RegExpExecArray | null;
-  let totalMs = 0;
-  while ((match = regex.exec(duration)) !== null) {
-    const value = Number(match[1]);
-    const unit = match[2];
-    switch (unit) {
-      case 'h':
-        totalMs += value * 60 * 60 * 1000;
-        break;
-      case 'm':
-        totalMs += value * 60 * 1000;
-        break;
-      case 's':
-        totalMs += value * 1000;
-        break;
-      case 'ms':
-        totalMs += value;
-        break;
-      default:
-        throw new Error(`Unsupported duration unit: ${unit}`);
-    }
-  }
-  if (totalMs === 0) {
-    throw new Error(`Invalid duration format: ${duration}`);
-  }
-  return totalMs / 1000;
-}
-
-function parseTimeUnitToSeconds(timeUnit?: string): number {
-  if (!timeUnit) return 1;
-  return parseDurationToSeconds(timeUnit);
 }

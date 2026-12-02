@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { ScriptService } from '../../src/services/script.service';
 import { existsSync, statSync } from 'fs';
-import type { ExecFn } from '../../src/types/script.types';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import * as tar from 'tar';
+import type { ArchiveResult, ExecFn, K6ScenarioMetrics } from '../../src/types/script.types';
 
 jest.mock('fs', () => {
   const actualFs = jest.requireActual<typeof import('fs')>('fs');
@@ -206,6 +209,67 @@ describe('ScriptService', () => {
       const result = await service.inspectScript('/path/to/script.js');
 
       expect(result).toEqual(mockResult);
+    });
+  });
+
+  describe('extractModifyAndRecompress', () => {
+    const actualFs = jest.requireActual<typeof import('fs')>('fs');
+    let workDir: string;
+
+    beforeEach(() => {
+      mockedExistsSync.mockImplementation((p) => actualFs.existsSync(p as string));
+      mockedStatSync.mockImplementation((p) => actualFs.statSync(p as string));
+      workDir = actualFs.mkdtempSync(join(tmpdir(), 'k6ctl-test-'));
+    });
+
+    afterEach(() => {
+      actualFs.rmSync(workDir, { recursive: true, force: true });
+    });
+
+    async function createArchive(scenarios: Record<string, unknown>): Promise<ArchiveResult> {
+      const srcDir = join(workDir, 'src');
+      actualFs.mkdirSync(join(srcDir, 'data'), { recursive: true });
+      actualFs.mkdirSync(join(srcDir, 'file'), { recursive: true });
+      actualFs.writeFileSync(join(srcDir, 'metadata.json'), JSON.stringify({ options: { scenarios } }));
+      const archivePath = join(workDir, 'archive-script-1.tar');
+      await tar.c({ file: archivePath, cwd: srcDir }, ['metadata.json', 'data', 'file']);
+      return {
+        archivePath,
+        archiveFilename: 'archive-script-1.tar',
+        archiveSize: actualFs.statSync(archivePath).size,
+        scriptPath: '/path/to/script.js',
+        scriptFilename: 'script.js',
+      };
+    }
+
+    async function readMetadata(archivePath: string): Promise<any> {
+      const outDir = join(workDir, 'out');
+      actualFs.mkdirSync(outDir, { recursive: true });
+      await tar.x({ file: archivePath, cwd: outDir });
+      return JSON.parse(actualFs.readFileSync(join(outDir, 'metadata.json'), 'utf8'));
+    }
+
+    function metric(name: string, recommendedMaxVUs: number): K6ScenarioMetrics {
+      return { name, peakTps: 0, totalIterations: 0, requiredMaxVUs: 0, recommendedMaxVUs, stageMetrics: [] };
+    }
+
+    test('ignores null metrics and updates scenarios with metrics', async () => {
+      const archive = await createArchive({
+        create_promise: { executor: 'constant-arrival-rate', preAllocatedVUs: 1, maxVUs: 2 },
+        create_reservation_1: { executor: 'ramping-arrival-rate', preAllocatedVUs: 20, maxVUs: 5000 },
+        vus: { executor: 'constant-vus', vus: 10 },
+      });
+
+      const result = await service.extractModifyAndRecompress(archive, [
+        null,
+        metric('create_promise', 0.12),
+        metric('create_reservation_1', 720),
+      ]);
+
+      const { scenarios } = (await readMetadata(result.archivePath)).options;
+      expect(scenarios.create_promise).toMatchObject({ maxVUs: 1, preAllocatedVUs: 1 });
+      expect(scenarios.create_reservation_1).toMatchObject({ maxVUs: 720, preAllocatedVUs: 504 });
+      expect(scenarios.vus).toEqual({ executor: 'constant-vus', vus: 10 });
     });
   });
 });
