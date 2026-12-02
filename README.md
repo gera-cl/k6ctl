@@ -126,7 +126,7 @@ Run with smart analysis enabled:
 k6ctl run large-test-1.js --smart
 ```
 
-`--smart` analyzes supported scenarios (currently `ramping-arrival-rate`) and automatically adjusts values such as recommended VUs and parallelism before submission.
+`--smart` analyzes supported scenarios (currently `ramping-arrival-rate` and `constant-arrival-rate`) and automatically adjusts values such as recommended VUs and parallelism before submission.
 
 Run using volume (PVC-backed flow):
 

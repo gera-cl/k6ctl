@@ -15,6 +15,8 @@ export interface K6ScenarioOptions {
   tags?: Record<string, string>;
   startRate?: number;
   timeUnit?: string;  // e.g. "1s", "500ms"
+  rate?: number;
+  duration?: string;
   stages?: Array<{ duration: string; target: number }>;
   preAllocatedVUs?: number;
   maxVUs?: number;

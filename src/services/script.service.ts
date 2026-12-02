@@ -98,7 +98,7 @@ export class ScriptService {
     return JSON.parse(stdout) as K6InspectResult;
   }
 
-  async extractModifyAndRecompress(archive: ArchiveResult, scenarioMetrics: K6ScenarioMetrics[]): Promise<ArchiveResult> {
+  async extractModifyAndRecompress(archive: ArchiveResult, scenarioMetrics: Array<K6ScenarioMetrics | null>): Promise<ArchiveResult> {
     if (!existsSync(archive.archivePath)) {
       throw new Error(`Archive file not found at path: ${archive.archivePath}`);
     }
@@ -176,7 +176,7 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function updateMetadata(metadata: Record<string, unknown>, scenarioMetrics: K6ScenarioMetrics[]): Record<string, unknown> {
+function updateMetadata(metadata: Record<string, unknown>, scenarioMetrics: Array<K6ScenarioMetrics | null>): Record<string, unknown> {
   if (isRecord(metadata.options) && isRecord(metadata.options.scenarios)) {
     applyScenarioMetricsToScenarios(metadata.options.scenarios, scenarioMetrics);
   }
@@ -189,9 +189,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function applyScenarioMetricsToScenarios(
   scenarios: Record<string, unknown>,
-  scenarioMetrics: K6ScenarioMetrics[]
+  scenarioMetrics: Array<K6ScenarioMetrics | null>
 ) {
   for (const metric of scenarioMetrics) {
+    if (!metric) continue;
     const scenario = scenarios[metric.name];
     if (!isRecord(scenario)) {
       continue;
