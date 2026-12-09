@@ -31,8 +31,12 @@ Thumbs.db
 
 # k6ctl state
 .k6ctl-last-run.json
+archive-*.tar
 *.swo
 *~
+
+# Local tooling
+.codegraph/
 
 # Package files
 *.tgz
