@@ -1,10 +1,21 @@
-# k6ctl
+# k6ctl v2.0.0
 
-A CLI tool to simplify running k6 tests on Kubernetes using the k6-operator.
+CLI to run, size, observe, and manage [k6](https://k6.io/) load tests on Kubernetes using the [k6-operator](https://github.com/grafana/k6-operator).
 
-## Overview
+## Highlights in v2.0.0
 
-`k6ctl` eliminates the need to manually run `kubectl` commands to create ConfigMaps, apply TestRun manifests, and manage k6 tests in Kubernetes. Instead, you configure your test settings once and run tests with a simple command.
+- **Smart v2 sizing engine**: declare arrival-rate load (`rate`), and `k6ctl` computes `preAllocatedVUs`, `maxVUs`, `parallelism`, and optional pod resource requests/limits using Little's Law, full timeline overlap across all k6 executors, local calibration/run history, and cluster capacity checks.
+- **Full run lifecycle**: `run -w` / `-f`, `wait`, `status -w` (with Warning events and live VUs via `pods/proxy`), dynamic `logs -f` (attaching to newly created pods), graceful `stop` (via k6 REST API + `--force` fallback), and `rm` (`ownerReferences`-backed cleanup).
+- **Cluster as source of truth**: no `.k6ctl-last-run.json` file; resources are tagged with `app.kubernetes.io/managed-by=k6ctl`, `k6ctl.io/run`, `k6ctl.io/user`, `k6ctl.io/script`, and `k6ctl.io/script-hash`.
+- **YAML configuration with JSON Schema & composable profiles**: `k6ctl.yaml` discovered upward like `.git`, `${VAR:-default}` interpolation, `K6CTL_*` env overrides, and left-to-right composable profiles (`-P preprod,smoke`).
+- **Environment-agnostic with graceful degradation**: requires only local `k6` and namespace permissions; optional capabilities (`pods/proxy`, `nodes` + `pods -A`, `ResourceQuota`, `metrics-server`) are auto-detected and fall back cleanly.
+- **CI-friendly output contract**: `-o json` and `-o yaml` keep `stdout` 100% structured and route all logs, warnings, and spinners to `stderr`.
+
+## Requirements
+
+- **Node.js >= 20.0.0**
+- Local **`k6`** binary on `PATH` (or configured via `k6.binary` / `K6CTL_BINARY`)
+- Valid kubeconfig with access to a cluster running **k6-operator** (`testruns.k6.io`)
 
 ## Installation
 
@@ -12,286 +23,220 @@ A CLI tool to simplify running k6 tests on Kubernetes using the k6-operator.
 npm install -g k6ctl
 ```
 
-Or use it directly with npx:
+Or run directly with `npx`:
 
 ```bash
-npx k6ctl run path/to/test.js
+npx k6ctl --help
 ```
 
-## Configuration
+## Quick Start
 
-Create a `k6ctl.config.json` file in the root of your project (or pass another file with `--config`).
+```bash
+# 1. Create k6ctl.yaml and update .gitignore
+k6ctl init
 
-Example:
+# 2. Verify local k6 version parity, config, k6-operator CRD, and RBAC capabilities
+k6ctl doctor
 
-```json
-{
-	"namespace": "default",
-	"parallelism": 1,
-	"arguments": ["--summary-mode=full"],
-	"cleanup": false,
-	"quiet": true,
-	"separate": false,
-	"runner": {
-		"image": "grafana/k6:latest",
-		"resources": {
-			"limits": {
-				"cpu": "500m",
-				"memory": "512Mi"
-			},
-			"requests": {
-				"cpu": "250m",
-				"memory": "256Mi"
-			}
-		}
-	},
-	"prometheus": {
-		"serverUrl": "http://prometheus-server.monitoring.svc.cluster.local:9090/api/v1/write",
-		"trendStats": ["avg", "p(95)", "p(99)", "min", "max"]
-	}
-}
+# 3. Preview Smart v2 sizing and cluster capacity without deploying
+k6ctl plan checkout.js -P preprod
+
+# 4. (Optional) Run a short 60s single-pod calibration to measure real iteration durations
+k6ctl calibrate checkout.js -P preprod
+
+# 5. Deploy, wait for completion, print efficiency report, and propagate k6 exit code
+k6ctl run checkout.js -P preprod --smart -w
+
+# 6. Day-to-day lifecycle commands (omit [run] to target your latest run)
+k6ctl ls
+k6ctl status -w
+k6ctl logs -f --type runner
+k6ctl stop
+k6ctl rm --finished
+k6ctl history ls
 ```
 
-If this file does not exist, `k6ctl` falls back to defaults.
+## Commands
 
-### Hooks
+| Command | Alias | Description |
+|---|---|---|
+| `k6ctl init` | — | Create initial `k6ctl.yaml` and add `.env`, `archive-*.tar`, `.k6ctl-last-run.json` to `.gitignore` |
+| `k6ctl doctor` | — | Check local `k6`, `runner.image` parity, config, cluster connectivity, CRD, and RBAC capabilities |
+| `k6ctl migrate-config [path]` | — | Convert v1 `k6ctl.config.json` into v2 `k6ctl.yaml` |
+| `k6ctl completion <bash\|zsh\|fish>` | — | Generate shell autocompletion script |
+| `k6ctl run [script]` | — | Deploy a `TestRun` (supports `-w`, `-f`, `--smart`, `--no-smart`, `--scale`, `--max-duration`, `--dry-run`, `-- <k6 args>`) |
+| `k6ctl plan [script]` | — | Compute and print the Smart v2 execution plan & cluster capacity check without deploying (`--offline` supported) |
+| `k6ctl render [script]` | — | Render `TestRun` (and optional `Secret`) manifests to YAML/JSON without cluster access (`--redact` supported) |
+| `k6ctl calibrate [script]` | — | Run a low-rate single-pod calibration (default `60s`) and persist measured latencies to local history |
+| `k6ctl ls` | `list` | List k6ctl-managed `TestRuns` in the namespace (highlighting your own; `--mine`, `--all-namespaces`, `--stage`, `--label`) |
+| `k6ctl status [run]` | — | Show `TestRun` stage, pods, Warning events, and live VUs (`-w/--watch`, `--wide`) |
+| `k6ctl logs [run]` | — | Fetch or stream pod logs (`-f`, `--tail`, `--since`, `--pod`, `--type`, `--runner`, `--container`, `--grep`, `--timestamps`) |
+| `k6ctl wait [run]` | — | Attach to an existing `TestRun`, run `postRun` hooks, apply `cleanupPolicy`, and return its exit code |
+| `k6ctl stop [run]` | — | Stop a running `TestRun` gracefully via k6 REST API (`pods/proxy`) or forcefully with `--force` |
+| `k6ctl rm [run...]` | `delete` | Delete `TestRuns` and owned resources (`--finished`, `--older-than`, `--all`, `--keep-script`) |
+| `k6ctl history [ls\|show\|rm\|export\|import]` | — | Inspect, clean, export, and share local calibration and run history (`~/.k6ctl/history/`) |
 
-Run commands before the test is submitted with `hooks.preRun`. Each hook receives context via environment variables:
+### Global Flags
 
-| Variable | Description |
+Consistent across every command:
+
+| Flag | Env Variable | Description |
+|---|---|---|
+| `--context <ctx>` | `K6CTL_CONTEXT` | Kubernetes kubeconfig context |
+| `-n, --namespace <ns>` | `K6CTL_NAMESPACE` | Kubernetes namespace |
+| `--config <path>` | `K6CTL_CONFIG` | Path to `k6ctl.yaml` / `.yml` / `.json` |
+| `-P, --profile <name>` | `K6CTL_PROFILE` | Composable profile(s) (`-P preprod,smoke` or repeated) |
+| `-o, --output <fmt>` | `K6CTL_OUTPUT` | `table` (default), `json`, `yaml` |
+| `-v, --verbose` | — | Verbose debug logging (on `stderr`) |
+| `-q, --quiet` | — | Errors and primary result only |
+| `--no-color` | `NO_COLOR`, `K6CTL_NO_COLOR` | Disable ANSI colors |
+| `-y, --yes` | `K6CTL_YES` | Skip interactive confirmations (required in non-TTY/CI) |
+
+Precedence order: **CLI flags > `K6CTL_*` env vars > active profiles (left → right) > base config > defaults**.
+
+## Configuration (`k6ctl.yaml`)
+
+`k6ctl` walks upward from your working directory to find `k6ctl.yaml` (or `.yml` / `.json`). Paths inside `k6ctl.yaml` (such as `hooks.*.workingDir`) resolve relative to the config file directory; CLI paths (`<script>`, `--env-file`) resolve relative to your current working directory.
+
+```yaml
+$schema: https://raw.githubusercontent.com/gera-cl/k6ctl/main/schemas/k6ctl.schema.json
+namespace: perf
+cleanupPolicy: on-success    # on-success | always | never
+envAsSecret: false           # true: mount literal env vars via an ephemeral Secret
+
+runner:
+  image: grafana/k6:1.7.0
+  imagePullPolicy: IfNotPresent
+  resources:
+    requests: { cpu: 1, memory: 1Gi }
+    limits:   { cpu: 1, memory: 2Gi }
+  nodeSelector: {}
+  tolerations: []
+
+operator:
+  argsMode: auto             # auto | args | arguments
+  disableInitializer: false
+
+k6:
+  binary: k6                 # local binary (or custom xk6 build)
+  summaryMode: full          # full | compact | disabled
+  args: []
+  quiet: true
+  separate: false
+
+env:
+  BASE_URL: https://staging.example.com
+  API_TOKEN: { secretRef: { name: api-creds, key: token } }
+  REGION:    { configMapRef: { name: test-params, key: region } }
+
+script:
+  storage: auto              # auto (<=700KB ConfigMap, else PVC) | configmap | pvc | existing-pvc | local
+
+smart:
+  enabled: false
+  iterationDuration: 30s
+  safetyFactor: 1.2
+  tolerance: 3
+  memoryPerVU: 5Mi
+  podBaseMemory: 128Mi
+  maxVUsPerPod: 500
+  cpuTarget: 0.8
+  sizeResources: false
+  qos: burstable             # burstable | guaranteed
+  capacityCheck: auto        # auto | strict | warn | off
+  ignoreWarnings: []
+  confirm: true
+
+cluster:
+  autoscaling: false
+
+hooks:
+  preRun:
+    - { name: build, command: npm run build, workingDir: ., timeout: 120s }
+  postRun:
+    - { name: notify, command: ./notify.sh, workingDir: ./scripts, continueOnError: true }
+
+output:
+  prometheus:
+    serverUrl: http://prometheus/api/v1/write
+    trendStats: [avg, "p(95)", "p(99)", min, max]
+  dashboardUrlTemplate: "https://grafana.example.com/d/k6?var-testid={{name}}&from={{startMs}}&to={{endMs}}"
+
+profiles:
+  smoke:
+    smart: { enabled: true }
+    runner: { resources: { requests: { cpu: 250m, memory: 256Mi } } }
+  staging:
+    env: { BASE_URL: https://staging.example.com }
+  preprod:
+    namespace: perf-preprod
+    env: { BASE_URL: https://preprod.example.com }
+```
+
+### Composable Profiles
+
+Combine environment and load profiles left-to-right:
+
+```bash
+k6ctl plan checkout.js -P preprod,smoke
+k6ctl run checkout.js -P preprod -P smoke -w
+```
+
+Merge rules:
+- **Objects**: deep-merged by key.
+- **Arrays**: replaced by the later profile.
+- **`null`**: deletes an inherited key.
+
+## Smart v2
+
+Smart v2 calculates open-model concurrency using Little's Law (`VUs = TPS × iterationDuration`):
+
+- **Steady state**: `preAllocatedVUs = ceil(TPS_peak × max(D_avg, D_p50) × safetyFactor)`
+- **Degradation ceiling**: `maxVUs = max(preAllocatedVUs, ceil(TPS_peak × D_p95 × tolerance))`
+- **Duration source priority**: `--iteration-duration` (explicit) > `k6ctl calibrate` (calibrated) > past runs (learned) > `smart.iterationDuration` (estimated).
+- **Decoupled parallelism**: `--smart --parallelism 4` calculates VUs for 4 pods; `--parallelism auto` activates Smart v2 with automatic pod sizing; `--no-smart` disables Smart v2 even when enabled in config.
+- **Load transformations**: `--scale 0.05` scales rates/targets/VUs safely without zeroing active scenarios; `--max-duration 2m` caps total scenario durations for smoke runs.
+- **Scripts requiring `--smart`**: setting `preAllocatedVUs: 0` in an arrival-rate scenario acts as an explicit marker requiring `--smart`.
+
+## Migrating from v1
+
+Convert your existing `k6ctl.config.json` to `k6ctl.yaml`:
+
+```bash
+k6ctl migrate-config                     # reads ./k6ctl.config.json → writes ./k6ctl.yaml
+k6ctl migrate-config --dry-run           # preview YAML without writing
+k6ctl migrate-config old.json --out new.yaml
+```
+
+## Exit Codes
+
+| Code | Meaning |
 |---|---|
-| `K6CTL_SCRIPT_PATH` | Path to the test script |
-| `K6CTL_NAMESPACE` | Target namespace |
-| `K6CTL_PARALLELISM` | Parallelism value |
-| `K6CTL_HOOK_PHASE` | `pre-run` |
+| `0` | Success |
+| `1` | `k6ctl` / cluster / configuration / infrastructure error |
+| `2` | `--wait` or `startupTimeout` timeout |
+| `3` | Plan exceeds available cluster capacity (and no alternative accepted) |
+| `99` | k6 thresholds failed |
+| `103` | Test stopped via REST API / `k6ctl stop` |
+| `107` | Script exception in k6 |
+| `108` | Script aborted via `test.abort()` |
+| `130` | Interrupted by `SIGINT` (`Ctrl+C`) or user prompt cancellation |
+| `137` / other | Runner `OOMKilled` (`137`) or non-zero runner exit code |
 
-```json
-{
-  "hooks": {
-    "preRun": [
-      {
-        "name": "build",
-        "command": "npm run build",
-        "timeout": 60,
-        "continueOnError": false,
-        "workingDir": "./"
-      }
-    ]
-  }
-}
-```
+With multiple runners, exit codes are aggregated by priority: `infra/OOM (1/137) > script error (107) > aborted (108) > stopped (103) > thresholds (99) > 0`.
 
-Hook fields:
-
-- `name`: Display name for the hook
-- `command`: Shell command to run
-- `timeout`: Seconds before the hook is killed (default: `60`)
-- `continueOnError`: If `true`, a failing hook does not abort the run (default: `false`)
-- `workingDir`: Working directory for the command (optional)
-
-Use `--skip-hooks` on `k6ctl run` to bypass all hooks, or `--skip-pre-hooks` to skip only pre-run hooks.
-
-## Usage
-
-### Step-by-step workflow
-
-1. Prepare your test scripts and config.
-2. Run a test with `k6ctl run ...`.
-3. Inspect state with `k6ctl status`.
-4. Read pod output with `k6ctl logs`.
-5. List resources with `k6ctl list`.
-6. Clean up with `k6ctl delete`.
-
-`k6ctl run` stores run metadata in `.k6ctl-last-run.json` in your current directory. Commands like `status`, `logs`, and default `delete` use this file.
-
-### Run command
-
-Run a specific test file:
+## Shell Completion
 
 ```bash
-k6ctl run large-test-1.js
+# Bash
+source <(k6ctl completion bash)
+
+# Zsh
+source <(k6ctl completion zsh)
+
+# Fish
+k6ctl completion fish | source
 ```
-
-Run with a custom scripts directory for interactive selection:
-
-```bash
-k6ctl run -d dist/tests
-```
-
-When no script argument is provided, `k6ctl` scans the folder provided by `-d, --dir` (default: `dist/tests`) and prompts you to choose a `.js` script.
-
-Run with smart analysis enabled:
-
-```bash
-k6ctl run large-test-1.js --smart
-```
-
-`--smart` analyzes supported scenarios (currently `ramping-arrival-rate`) and automatically adjusts values such as recommended VUs and parallelism before submission.
-
-Run using volume (PVC-backed flow):
-
-```bash
-k6ctl run large-test-1.js
-```
-
-`k6ctl` switches to volume flow automatically when the generated k6 archive is larger than 1 MB. In this mode, it creates a PVC, uploads the archive through a temporary helper pod, and mounts that PVC in the TestRun.
-
-There is no explicit `--volume` flag.
-
-Recommended steps for volume flow:
-
-1. Run your test as usual with `k6ctl run <script>`.
-2. Confirm logs mention: `exceeds 1 MB, using volume flow`.
-3. Check created resources:
-
-```bash
-k6ctl status
-kubectl get pvc -n <namespace>
-kubectl get pods -n <namespace>
-```
-
-4. Review pod logs when needed:
-
-```bash
-k6ctl logs -n <namespace>
-```
-
-5. Clean up resources after the run:
-
-```bash
-k6ctl delete
-```
-
-By default, `k6ctl delete` removes both the TestRun and the associated script resource (ConfigMap or PVC). Use `--keep-script` only if you need to preserve the script resource.
-
-Run options:
-
-- `-c, --config <path>`: Path to config file (default: `k6ctl.config.json`)
-- `-n, --namespace <namespace>`: Kubernetes namespace
-- `-p, --parallelism <number>`: Number of parallel test pods
-- `-v, --verbose`: Enable debug logging
-- `-d, --dir <path>`: Folder to search for `.js` test files (default: `dist/tests`)
-- `--smart`: Enable smart scenario analysis
-
-### List command
-
-List all supported resource types in namespace `default`:
-
-```bash
-k6ctl list
-```
-
-List only pods:
-
-```bash
-k6ctl list pods -n load-tests
-```
-
-List command syntax:
-
-```bash
-k6ctl list [pods|testruns|configmaps] [-n <namespace>]
-```
-
-If no type is provided, `all` is used.
-
-### Status command
-
-Show the status of the last saved run:
-
-```bash
-k6ctl status
-```
-
-Override namespace:
-
-```bash
-k6ctl status -n load-tests
-```
-
-This prints TestRun details and related pod status.
-
-Status options:
-
-- `-n, --namespace <namespace>`: Kubernetes namespace
-- `-v, --verbose`: Show extra columns (node name, etc.)
-
-### Logs command
-
-Show logs for pods linked to the last saved run:
-
-```bash
-k6ctl logs
-```
-
-Stream logs in real-time:
-
-```bash
-k6ctl logs --follow
-```
-
-Filter by pod type and show only the last 50 lines:
-
-```bash
-k6ctl logs --type runner --tail 50
-```
-
-Logs options:
-
-- `-n, --namespace <namespace>`: Kubernetes namespace
-- `-f, --follow`: Stream logs in real-time
-- `-t, --tail <lines>`: Number of log lines to show from history (default: 100)
-- `-p, --pod <name>`: Show logs from a specific pod
-- `--type <type>`: Filter by pod type (`runner`, `initializer`, `starter`)
-- `--timestamps`: Show timestamps in log output
-- `-c, --container <name>`: Container name to fetch logs from
-
-### Delete command
-
-Delete the last run and its associated script resource (ConfigMap or PVC):
-
-```bash
-k6ctl delete
-```
-
-Delete last TestRun but keep script resource:
-
-```bash
-k6ctl delete --keep-script
-```
-
-Delete specific resources directly:
-
-```bash
-k6ctl delete -p <pod-name> -n load-tests
-k6ctl delete -t <testrun-name> -n load-tests
-k6ctl delete -c <configmap-name> -n load-tests
-```
-
-Delete command options:
-
-- `-n, --namespace <namespace>`: Kubernetes namespace
-- `--keep-script`: Skip deletion of associated script ConfigMap/PVC
-- `-p, --pod <name>`: Delete a specific pod
-- `-t, --testrun <name>`: Delete a specific TestRun
-- `-c, --configmap <name>`: Delete a specific ConfigMap
-
-## Command summary
-
-```bash
-k6ctl run [script] [options]
-k6ctl list [type] [-n <namespace>]
-k6ctl status [-n <namespace>] [-v]
-k6ctl logs [-n <namespace>] [-f] [-t <lines>] [-p <pod>] [--type <type>] [--timestamps]
-k6ctl delete [--keep-script] [-n <namespace>] [-p <pod>] [-t <testrun>] [-c <configmap>]
-```
-
-## Requirements
-
-- Node.js >= 18.0.0
-- k6 CLI available on PATH
-- kubectl configured with access to your Kubernetes cluster
-- k6-operator installed in your cluster
 
 ## License
 
