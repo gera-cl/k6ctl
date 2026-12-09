@@ -38,6 +38,9 @@ import {
   ValidationError,
 } from '../../../src/core/errors';
 import type { K8sClient } from '../../../src/core/k8s/client';
+import * as scriptArchive from '../../../src/core/script/archive';
+import * as scriptExec from '../../../src/core/script/exec';
+import type { K6InspectResult } from '../../../src/core/script/types';
 import { HistoryStore } from '../../../src/core/smart/history';
 import { resetColorEnabled } from '../../../src/ui/colors';
 import { clearSecrets, configureLogger, REDACTED_VALUE } from '../../../src/ui/logger';
@@ -382,7 +385,60 @@ describe('CLI v2 program & commands', () => {
     });
   });
 
-  describe('plan, render, and run --dry-run (offline against real k6 sample)', () => {
+  describe('plan, render, and run --dry-run (hermetic unit mocks)', () => {
+    beforeEach(() => {
+      jest.spyOn(scriptExec, 'inspectScript').mockImplementation(async (scriptPath): Promise<K6InspectResult> => {
+        if (scriptPath.endsWith('arrival.js')) {
+          return {
+            scenarios: {
+              browse: {
+                executor: 'constant-arrival-rate',
+                rate: 50,
+                timeUnit: '1s',
+                duration: '1m',
+                preAllocatedVUs: 1,
+                maxVUs: 10,
+              },
+            },
+            totalDuration: '1m30s',
+            maxVUs: 10,
+          };
+        }
+        return {
+          scenarios: {
+            default: {
+              executor: 'constant-vus',
+              vus: 1,
+              duration: '10s',
+            },
+          },
+          totalDuration: '40s',
+          maxVUs: 1,
+        };
+      });
+
+      jest.spyOn(scriptArchive, 'buildScriptArchive').mockImplementation(async (scriptPath, opts) => {
+        const archivePath = path.join(opts?.outputDir ?? tmpDir, 'mock-archive.tar');
+        await fs.writeFile(archivePath, 'mock-tar-bytes', 'utf8');
+        return {
+          archivePath,
+          archiveFilename: path.basename(archivePath),
+          archiveSize: 14,
+          scriptPath,
+          scriptFilename: path.basename(scriptPath),
+          codeHash: 'abcdef123456',
+          optionsHash: '654321fedcba',
+          hasSetup: false,
+          hasTeardown: false,
+          usesOpenWithoutSharedArray: false,
+        };
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     test('plan --offline -o json keeps stdout 100% valid JSON without log pollution', async () => {
       const arrivalScript = path.join(tmpDir, 'arrival.js');
       await fs.writeFile(
@@ -489,6 +545,10 @@ export default function () { http.get('https://test.k6.io'); }
   });
 
   describe('doctor & image parity (fix B16)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     test('parseRunnerImageTag handles semver, :latest, ports, and digests', () => {
       expect(parseRunnerImageTag('grafana/k6:latest').isLatest).toBe(true);
       expect(parseRunnerImageTag('grafana/k6').isLatest).toBe(true);
@@ -505,6 +565,8 @@ export default function () { http.get('https://test.k6.io'); }
     });
 
     test('doctor succeeds with warnings when optional RBAC is missing and fails with Role YAML when required RBAC is missing', async () => {
+      jest.spyOn(scriptExec, 'getK6Version').mockResolvedValue('1.7.0');
+
       // Optional capabilities missing -> exit 0 (resolves) with warnings
       const okClient = createMockDoctorK8sClient({
         nodes: false,
