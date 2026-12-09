@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   unit-tests:
-    name: Unit tests
+    name: Unit tests & typecheck
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
@@ -22,14 +22,43 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '20'
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run unit tests
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests (hermetic, no k6 binary)
         run: npm run test:unit
+
+      - name: Build
+        run: npm run build
+
+  integration-tests:
+    name: Integration tests (real k6)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run integration tests
+        run: npm run test:integration
 
   publish:
     name: Publish to npm
@@ -42,7 +71,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '20'
           registry-url: 'https://registry.npmjs.org'
           cache: 'npm'
 

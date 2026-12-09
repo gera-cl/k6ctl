@@ -1,14 +1,22 @@
 {
   "name": "k6ctl",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "CLI tool to run k6 tests on Kubernetes using k6-operator",
-  "main": "dist/index.js",
+  "main": "dist/cli.js",
   "bin": {
     "k6ctl": "dist/cli.js"
   },
+  "files": [
+    "dist",
+    "schemas",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "tsc",
+    "build": "rm -rf dist && tsc",
     "dev": "tsc --watch",
+    "typecheck": "tsc --noEmit",
+    "generate:schema": "npm run build && node scripts/generate-schema.mjs",
     "test:unit": "jest -c test/jest.config.unit.js",
     "test:integration": "jest -c test/jest.config.integration.js"
   },
@@ -23,12 +31,12 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@inquirer/prompts": "^7.10.1",
     "@kubernetes/client-node": "^1.4.0",
     "commander": "^14.0.3",
     "dotenv": "^17.3.1",
     "js-yaml": "^4.1.1",
     "tar": "^7.5.13",
-    "winston": "^3.19.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -39,6 +47,6 @@
     "typescript": "^5.9.3"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   }
 }
