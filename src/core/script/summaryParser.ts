@@ -234,7 +234,7 @@ const LOG_ERROR_RULES: LogErrorRule[] = [
     severity: 'warning',
     regex: /Insufficient VUs,\s*reached\s+\d+\s+active VUs/i,
     message: 'Runner reached maxVUs ceiling and dropped iterations (Insufficient VUs).',
-    suggestion: 'Increase maxVUs or re-run with higher --tolerance / --smart.',
+    suggestion: 'Increase maxVUs or re-run with `k6ctl auto run` (higher --tolerance).',
   },
   {
     code: 'TOO_MANY_OPEN_FILES',

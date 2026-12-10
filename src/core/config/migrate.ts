@@ -50,7 +50,7 @@ export function migrateV1Config(v1Input: unknown): MigrateV1Result {
     } else {
       v2.parallelism = v1Input.parallelism;
       notes.push(
-        `Preserved parallelism: ${v1Input.parallelism}. In v2 you can also set smart.enabled: true for automatic pod calculation.`,
+        `Preserved parallelism: ${v1Input.parallelism}. In v2 you can also use "k6ctl auto run" (and configure the "auto:" section in k6ctl.yaml) for automatic pod calculation.`,
       );
     }
   }

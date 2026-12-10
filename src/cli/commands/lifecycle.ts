@@ -68,6 +68,7 @@ export function registerLifecycleCommands(
     .command('ls')
     .alias('list')
     .description('List k6ctl-managed TestRuns in the namespace (highlighting your own)')
+    .helpGroup('Cluster Lifecycle:')
     .option('--mine', 'Show only TestRuns belonging to the current user')
     .option('--all-namespaces', 'List TestRuns across all namespaces')
     .option('--stage <stage>', 'Filter by TestRun stage (e.g. started, finished, error)')
@@ -127,6 +128,7 @@ export function registerLifecycleCommands(
   program
     .command('status [run]')
     .description('Show detailed status, pods, warning events, and live VUs for a TestRun')
+    .helpGroup('Cluster Lifecycle:')
     .option('-w, --watch', 'Continuously watch status updates until run finishes')
     .option('--wide', 'Show additional columns (node, CPU/memory requests and limits)')
     .action(
@@ -195,6 +197,7 @@ export function registerLifecycleCommands(
   program
     .command('logs [run]')
     .description('Fetch or stream logs from pods belonging to a TestRun')
+    .helpGroup('Cluster Lifecycle:')
     .option('-f, --follow', 'Stream logs in real time and attach to newly created pods')
     .option('--tail <n>', 'Number of recent log lines to display per pod')
     .option('--since <dur>', 'Only show logs newer than a relative duration (e.g. 5m, 30s)')
@@ -291,6 +294,7 @@ export function registerLifecycleCommands(
   program
     .command('wait [run]')
     .description('Attach to an existing TestRun, wait for completion, and propagate its exit code')
+    .helpGroup('Cluster Lifecycle:')
     .option('-f, --follow', 'Stream pod logs while waiting')
     .option('--timeout <dur>', 'Maximum wait timeout duration')
     .option('--cleanup <policy>', 'Cleanup policy after completion (on-success|always|never)')
@@ -383,6 +387,7 @@ export function registerLifecycleCommands(
   program
     .command('stop [run]')
     .description('Stop a running TestRun gracefully via k6 REST API or forcefully via --force')
+    .helpGroup('Cluster Lifecycle:')
     .option('--force', 'Delete runner Jobs directly instead of graceful REST API stop')
     .action(
       async (runArg: string | undefined, opts: { force?: boolean }, cmd: Command) => {
@@ -434,6 +439,7 @@ export function registerLifecycleCommands(
     .command('rm [run...]')
     .alias('delete')
     .description('Delete TestRuns and their associated resources (ConfigMap, PVC, ephemeral Secret)')
+    .helpGroup('Cluster Lifecycle:')
     .option('--finished', 'Delete all finished or errored k6ctl TestRuns in the namespace')
     .option('--older-than <dur>', 'Delete k6ctl TestRuns older than the given duration (e.g. 24h, 7d)')
     .option('--all', 'Delete ALL resources managed by k6ctl in the namespace')

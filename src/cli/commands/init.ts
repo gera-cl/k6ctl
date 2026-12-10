@@ -42,25 +42,37 @@ k6:
   quiet: true
   separate: false
 
-smart:
-  enabled: false # true to enable --smart by default
+script:
+  storage: auto # auto | configmap | pvc | existing-pvc | local
+  # Bundled / TypeScript project discovery & build (optional):
+  # dir: ./dist
+  # include:
+  #   - "**/*.test.js"
+  # exclude:
+  #   - "**/helpers/**"
+  # buildCommand: npm run build
+  # buildWorkingDir: .
+  # buildTimeout: 120s
+
+# Auto-sizing settings used by \`k6ctl auto run|plan\`
+auto:
   iterationDuration: 30s
   safetyFactor: 1.2
-  tolerance: 3
+  tolerance: 3 # SUT degradation multiplier (>= 1)
   memoryPerVU: 5Mi
   podBaseMemory: 128Mi
-  maxVUsPerPod: 500
+  maxVUsPerPod: 500 # target VU cap per runner pod
   cpuTarget: 0.8
   sizeResources: false
   qos: burstable # burstable | guaranteed
   capacityCheck: auto # auto | strict | warn | off
-  confirm: true
+  confirm: true # prompt before creating TestRun in auto mode
 
 # Composable profiles: combine with -P staging,smoke
 profiles:
   smoke:
-    smart:
-      enabled: true
+    auto:
+      tolerance: 2
     runner:
       resources:
         requests:
@@ -108,6 +120,7 @@ export function registerInitCommand(program: Command, deps: ProgramDependencies 
   program
     .command('init')
     .description('Create an initial k6ctl.yaml configuration and update .gitignore')
+    .helpGroup('Setup & Diagnostics:')
     .option('--force', 'Overwrite existing k6ctl.yaml if present')
     .action(async (opts: { force?: boolean }, cmd: Command) => {
       const globals = extractGlobalFlags(cmd);

@@ -1,6 +1,6 @@
 {
   "name": "k6ctl",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "CLI tool to run k6 tests on Kubernetes using k6-operator",
   "main": "dist/cli.js",
   "bin": {
@@ -13,7 +13,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc",
+    "build": "rm -rf dist && tsc && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "dev": "tsc --watch",
     "typecheck": "tsc --noEmit",
     "generate:schema": "npm run build && node scripts/generate-schema.mjs",

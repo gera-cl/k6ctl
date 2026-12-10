@@ -17,6 +17,7 @@ export function registerMigrateCommand(program: Command, deps: ProgramDependenci
   program
     .command('migrate-config [path]')
     .description('Convert a v1 k6ctl.config.json file into a v2 k6ctl.yaml configuration')
+    .helpGroup('Setup & Diagnostics:')
     .option('--out <file>', 'Destination YAML file path (default: k6ctl.yaml)')
     .option('--dry-run', 'Print migrated YAML to stdout without writing a file')
     .option('--force', 'Overwrite destination file if it already exists')

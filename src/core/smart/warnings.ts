@@ -136,7 +136,7 @@ export function analyzeScriptWarnings(ctx: SmartWarningContext): ScriptWarning[]
     });
   }
 
-  // 8. Arrival-rate scenarios with preAllocatedVUs === 0 or low/missing maxVUs when smart is disabled
+  // 8. Arrival-rate scenarios with preAllocatedVUs === 0 or low/missing maxVUs when auto-sizing is disabled
   if (!smartEnabled) {
     for (const [name, scn] of Object.entries(scenarios)) {
       if (!isArrivalRateExecutor(scn.executor)) continue;
@@ -147,8 +147,8 @@ export function analyzeScriptWarnings(ctx: SmartWarningContext): ScriptWarning[]
           code: 'ARRIVAL_RATE_ZERO_PREALLOCATED_VUS',
           severity: 'warning',
           scenario: name,
-          message: `Scenario "${name}" sets preAllocatedVUs: 0 (requires --smart).`,
-          suggestion: 'Run with --smart or configure preAllocatedVUs >= 1.',
+          message: `Scenario "${name}" sets preAllocatedVUs: 0 (requires k6ctl auto).`,
+          suggestion: 'Run with `k6ctl auto run` or configure preAllocatedVUs >= 1.',
         });
       } else {
         const pre = scn.preAllocatedVUs ?? 0;
@@ -158,8 +158,8 @@ export function analyzeScriptWarnings(ctx: SmartWarningContext): ScriptWarning[]
             code: 'ARRIVAL_RATE_LOW_MAX_VUS',
             severity: 'warning',
             scenario: name,
-            message: `Scenario "${name}" has ${max === null ? 'no maxVUs set' : `low maxVUs (${max}) relative to preAllocatedVUs (${pre}) or peak TPS (${peakTps.toFixed(1)}/s)`} with smart disabled.`,
-            suggestion: 'Enable --smart so k6ctl calculates maxVUs with degradation tolerance, or raise maxVUs manually.',
+            message: `Scenario "${name}" has ${max === null ? 'no maxVUs set' : `low maxVUs (${max}) relative to preAllocatedVUs (${pre}) or peak TPS (${peakTps.toFixed(1)}/s)`} without auto-sizing.`,
+            suggestion: 'Use `k6ctl auto run` so k6ctl calculates maxVUs with degradation tolerance, or raise maxVUs manually.',
           });
         }
       }
@@ -176,7 +176,7 @@ export function analyzeScriptWarnings(ctx: SmartWarningContext): ScriptWarning[]
       code: 'HIGH_MEMORY_LIMIT_REQUEST_RATIO',
       severity: 'warning',
       message: `Memory limit/request ratio is ${ctx.podResources.memoryLimitToRequestRatio.toFixed(1)}x (> 2x) in burstable QoS, increasing eviction/OOM risk under node pressure.`,
-      suggestion: 'Consider setting `smart.qos: guaranteed` or reducing `--tolerance`.',
+      suggestion: 'Consider setting `auto.qos: guaranteed` or reducing `--tolerance`.',
     });
   }
 

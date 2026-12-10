@@ -46,17 +46,17 @@ describe('config merge & env interpolation', () => {
     test('replaces arrays completely instead of concatenating', () => {
       const base = {
         k6: { args: ['--http-debug', '--no-usage-report'] },
-        smart: { ignoreWarnings: ['W1', 'W2'] },
+        auto: { ignoreWarnings: ['W1', 'W2'] },
       };
       const override = {
         k6: { args: ['--paused'] },
-        smart: { ignoreWarnings: [] },
+        auto: { ignoreWarnings: [] },
       };
 
       const merged = deepMergeConfig(base, override);
       expect(merged).toEqual({
         k6: { args: ['--paused'] },
-        smart: { ignoreWarnings: [] },
+        auto: { ignoreWarnings: [] },
       });
     });
 

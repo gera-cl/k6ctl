@@ -1,12 +1,15 @@
 import { describe, expect, jest, test } from '@jest/globals';
 import type * as k8s from '@kubernetes/client-node';
 import {
+  ACTIVE_PODS_FIELD_SELECTOR,
   evaluateClusterCapacity,
+  fetchClusterCapacitySnapshot,
   isNodeEligible,
   type CapacityClientLike,
 } from '../../../src/core/smart/capacity';
 import type { SmartPlan } from '../../../src/core/smart/types';
 import { LABEL_USER, type ClusterCapabilities, type TestRunResource } from '../../../src/core/k8s/types';
+import { PhaseTimer } from '../../../src/ui/timing';
 
 function makePlan(overrides: Partial<SmartPlan> = {}): SmartPlan {
   return {
@@ -434,6 +437,7 @@ describe('smart capacity evaluation (§9.7)', () => {
     const largerAlt = res.alternatives.find((a) => a.kind === 'larger-pods')!;
     expect(largerAlt.suggestedMaxVUsPerPod).toBe(600);
     expect(largerAlt.resultingPods).toBe(6);
+    expect(largerAlt.description).toContain('auto.maxVUsPerPod');
   });
 
   test('falls back to events-only when RBAC lacks nodes, pods -A, quotas, and limitRanges', async () => {
@@ -456,5 +460,139 @@ describe('smart capacity evaluation (§9.7)', () => {
     expect(res.fits).toBe(true);
     expect(res.shouldBlock).toBe(false);
     expect(res.warnings.some((w) => w.includes('FailedScheduling'))).toBe(true);
+  });
+
+  test('records per-call timings when a PhaseTimer is provided and passes active-pods fieldSelector', async () => {
+    const timer = new PhaseTimer();
+    const client = makeClient({ nodes: [makeNode({ name: 'n1', cpu: '4', memory: '8Gi' })] });
+    await evaluateClusterCapacity({
+      plan: makePlan({ parallelism: 2 }),
+      runnerSpec: { resources: { requests: { cpu: '1', memory: '1Gi' } } },
+      namespace: 'perf',
+      capabilities: FULL_CAPS,
+      client,
+      capacityCheck: 'auto',
+      autoscaling: false,
+      timer,
+    });
+
+    expect(client.listAllPods).toHaveBeenCalledWith(undefined, undefined, {
+      fieldSelector: ACTIVE_PODS_FIELD_SELECTOR,
+    });
+
+    const labels = timer.getEntries().map((e) => e.label);
+    expect(labels).toContain('k8s.capacity.listTestRuns');
+    expect(labels).toContain('k8s.capacity.listNodes');
+    expect(labels).toContain('k8s.capacity.listAllPods');
+    expect(labels).toContain('k8s.capacity.listResourceQuotas');
+    expect(labels).toContain('k8s.capacity.listLimitRanges');
+  });
+
+  test('fetchClusterCapacitySnapshot runs all 5 K8s capacity fetches concurrently and degrades node check on partial failure', async () => {
+    const started: string[] = [];
+    const resolvers: Record<string, () => void> = {};
+
+    const defer = <T,>(name: string, value: T): Promise<T> => {
+      started.push(name);
+      return new Promise<T>((resolve) => {
+        resolvers[name] = () => resolve(value);
+      });
+    };
+
+    const node = makeNode({ name: 'n1', cpu: '4', memory: '8Gi' });
+    const pod = makePod({ name: 'p1', nodeName: 'n1', cpu: '500m', memory: '512Mi' });
+
+    const client: CapacityClientLike = {
+      listTestRuns: jest.fn(() => defer('listTestRuns', [])),
+      listNodes: jest.fn(() => defer('listNodes', [node])),
+      listAllPods: jest.fn(() => defer('listAllPods', [pod])),
+      listResourceQuotas: jest.fn(() => defer('listResourceQuotas', [])),
+      listLimitRanges: jest.fn(() => defer('listLimitRanges', [])),
+    };
+
+    const snapshotPromise = fetchClusterCapacitySnapshot({
+      namespace: 'perf',
+      capabilities: FULL_CAPS,
+      client,
+    });
+
+    await Promise.resolve();
+
+    // All 5 calls must be in flight simultaneously before any resolves
+    expect(started).toEqual([
+      'listTestRuns',
+      'listNodes',
+      'listAllPods',
+      'listResourceQuotas',
+      'listLimitRanges',
+    ]);
+    expect(client.listAllPods).toHaveBeenCalledWith(undefined, undefined, {
+      fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed',
+    });
+
+    for (const resolve of Object.values(resolvers)) {
+      resolve();
+    }
+
+    const snapshot = await snapshotPromise;
+    expect(snapshot.nodes).toEqual([node]);
+    expect(snapshot.allPods).toEqual([pod]);
+    expect(snapshot.existingRuns).toEqual([]);
+    expect(snapshot.quotas).toEqual([]);
+    expect(snapshot.limitRanges).toEqual([]);
+
+    // Partial failure: if listAllPods rejects while listNodes succeeds, degrade node check to null
+    const failingPodsClient: CapacityClientLike = {
+      listTestRuns: jest.fn(async () => []),
+      listNodes: jest.fn(async () => [node]),
+      listAllPods: jest.fn(async () => {
+        throw new Error('pods forbidden');
+      }),
+      listResourceQuotas: jest.fn(async () => []),
+      listLimitRanges: jest.fn(async () => []),
+    };
+
+    const degradedSnapshot = await fetchClusterCapacitySnapshot({
+      namespace: 'perf',
+      capabilities: FULL_CAPS,
+      client: failingPodsClient,
+    });
+    expect(degradedSnapshot.nodes).toBeNull();
+    expect(degradedSnapshot.allPods).toBeNull();
+    expect(degradedSnapshot.quotas).toEqual([]);
+    expect(degradedSnapshot.limitRanges).toEqual([]);
+  });
+
+  test('evaluateClusterCapacity uses prefetchedSnapshot without issuing duplicate K8s API calls', async () => {
+    const nodes = [makeNode({ name: 'n1', cpu: '8', memory: '16Gi' })];
+    const pods = [makePod({ name: 'p1', nodeName: 'n1', cpu: '1', memory: '1Gi' })];
+
+    const prefetchClient = makeClient({ nodes, pods });
+    const snapshot = await fetchClusterCapacitySnapshot({
+      namespace: 'perf',
+      capabilities: FULL_CAPS,
+      client: prefetchClient,
+    });
+
+    const freshClient = makeClient();
+    const res = await evaluateClusterCapacity({
+      plan: makePlan({ parallelism: 3 }),
+      runnerSpec: { resources: { requests: { cpu: '1', memory: '1Gi' } } },
+      namespace: 'perf',
+      capabilities: FULL_CAPS,
+      client: freshClient,
+      capacityCheck: 'auto',
+      autoscaling: false,
+      prefetchedSnapshot: snapshot,
+    });
+
+    expect(res.method).toBe('nodes+quotas');
+    expect(res.fits).toBe(true);
+    expect(res.eligibleNodeCount).toBe(1);
+    expect(freshClient.listTestRuns).not.toHaveBeenCalled();
+    expect(freshClient.listNodes).not.toHaveBeenCalled();
+    expect(freshClient.listAllPods).not.toHaveBeenCalled();
+    expect(freshClient.listResourceQuotas).not.toHaveBeenCalled();
+    expect(freshClient.listLimitRanges).not.toHaveBeenCalled();
   });
 });

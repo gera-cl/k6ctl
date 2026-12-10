@@ -188,7 +188,7 @@ export function buildEfficiencyReport(input: BuildEfficiencyReportInput): Effici
 
     if (hasOom || highMem) {
       recommendations.push(
-        'Aumentar memoria de los runners, activar discardResponseBodies o reducir smart.maxVUsPerPod.',
+        'Aumentar memoria de los runners, activar discardResponseBodies o reducir auto.maxVUsPerPod.',
       );
     }
     if (highCpu) {

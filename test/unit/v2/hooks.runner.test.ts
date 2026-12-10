@@ -287,4 +287,31 @@ describe('hooks runner (§12, fix B12)', () => {
     expect(logCap.getText()).toContain('soft-fail');
     expect(logCap.getText()).toContain('soft-timeout');
   });
+
+  test('supports build phase without scriptPath or parallelism in HookExecutionContext', async () => {
+    const cap = captureStream();
+    const outFile = path.join(tmpDir, 'build-env.json');
+    const dumpEnvCmd = `node -e 'const fs=require("fs"); const out={}; for (const k of Object.keys(process.env)) if (k.startsWith("K6CTL_")) out[k]=process.env[k]; fs.writeFileSync(process.argv[1], JSON.stringify(out));' ${JSON.stringify(outFile)}`;
+
+    const results = await executeHooks(
+      [{ name: 'script-build', command: dumpEnvCmd, timeout: '10s' }],
+      {
+        namespace: 'perf',
+        profile: 'preprod',
+        phase: 'build',
+      },
+      { defaultWorkingDir: tmpDir, stream: cap.stream, env: { PATH: process.env.PATH } },
+    );
+
+    expect(results).toHaveLength(1);
+    expect(results[0].phase).toBe('build');
+    expect(results[0].success).toBe(true);
+
+    const buildEnv = JSON.parse(await fs.readFile(outFile, 'utf8'));
+    expect(buildEnv).toEqual({
+      K6CTL_NAMESPACE: 'perf',
+      K6CTL_PROFILE: 'preprod',
+      K6CTL_HOOK_PHASE: 'build',
+    });
+  });
 });

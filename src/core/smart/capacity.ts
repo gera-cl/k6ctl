@@ -1,4 +1,5 @@
 import type * as k8s from '@kubernetes/client-node';
+import type { PhaseTimer } from '../../ui/timing';
 import {
   formatBytesToK8sMemory,
   formatMillisToK8sCpu,
@@ -11,6 +12,8 @@ import {
   type TestRunResource,
 } from '../k8s/types';
 import type { SmartPlan } from './types';
+
+export const ACTIVE_PODS_FIELD_SELECTOR = 'status.phase!=Succeeded,status.phase!=Failed';
 
 export type CapacityCheckMode = 'auto' | 'strict' | 'warn' | 'off';
 
@@ -35,9 +38,28 @@ export interface CapacityRunnerSpec {
 export interface CapacityClientLike {
   listTestRuns(namespace?: string, labelSelector?: string): Promise<TestRunResource[]>;
   listNodes(): Promise<k8s.V1Node[]>;
-  listAllPods(namespace?: string): Promise<k8s.V1Pod[]>;
+  listAllPods(
+    namespace?: string,
+    labelSelector?: string,
+    opts?: { fieldSelector?: string },
+  ): Promise<k8s.V1Pod[]>;
   listResourceQuotas(namespace: string): Promise<k8s.V1ResourceQuota[]>;
   listLimitRanges(namespace: string): Promise<k8s.V1LimitRange[]>;
+}
+
+export interface CapacitySnapshot {
+  existingRuns: TestRunResource[] | null;
+  nodes: k8s.V1Node[] | null;
+  allPods: k8s.V1Pod[] | null;
+  quotas: k8s.V1ResourceQuota[] | null;
+  limitRanges: k8s.V1LimitRange[] | null;
+}
+
+export interface FetchClusterCapacitySnapshotInput {
+  namespace: string;
+  capabilities: Partial<ClusterCapabilities>;
+  client: CapacityClientLike;
+  timer?: PhaseTimer;
 }
 
 export interface EvaluateClusterCapacityInput {
@@ -51,6 +73,8 @@ export interface EvaluateClusterCapacityInput {
   currentUser?: string;
   separate?: boolean;
   maxVUsPerPod?: number;
+  prefetchedSnapshot?: CapacitySnapshot;
+  timer?: PhaseTimer;
 }
 
 export interface NodeCapacitySummary {
@@ -830,7 +854,7 @@ function buildAlternatives(params: {
           : '';
       alternatives.push({
         kind: 'larger-pods',
-        description: `Aumentar smart.maxVUsPerPod a ${suggestedMaxVUsPerPod}${sizingNote} → ${targetPods} pods`,
+        description: `Aumentar auto.maxVUsPerPod a ${suggestedMaxVUsPerPod}${sizingNote} → ${targetPods} pods`,
         resultingPods: targetPods,
         suggestedMaxVUsPerPod,
       });
@@ -856,6 +880,58 @@ function buildAlternatives(params: {
 }
 
 /**
+ * Fetches all permitted cluster capacity inputs in a single parallel batch.
+ * Individual call failures degrade to null so evaluation falls back cleanly.
+ */
+export async function fetchClusterCapacitySnapshot(
+  input: FetchClusterCapacitySnapshotInput,
+): Promise<CapacitySnapshot> {
+  const { namespace, capabilities, client, timer } = input;
+  const safeMeasure = async <T>(label: string, fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await (timer ? timer.measure(label, fn) : fn());
+    } catch {
+      return null;
+    }
+  };
+
+  const canCheckNodes = Boolean(capabilities.canListNodes && capabilities.canListAllPods);
+
+  const [existingRuns, rawNodes, rawAllPods, quotas, limitRanges] = await Promise.all([
+    safeMeasure('k8s.capacity.listTestRuns', () => client.listTestRuns(namespace)),
+    canCheckNodes
+      ? safeMeasure('k8s.capacity.listNodes', () => client.listNodes())
+      : Promise.resolve(null),
+    canCheckNodes
+      ? safeMeasure('k8s.capacity.listAllPods', () =>
+          client.listAllPods(undefined, undefined, {
+            fieldSelector: ACTIVE_PODS_FIELD_SELECTOR,
+          }),
+        )
+      : Promise.resolve(null),
+    capabilities.canReadResourceQuotas
+      ? safeMeasure('k8s.capacity.listResourceQuotas', () =>
+          client.listResourceQuotas(namespace),
+        )
+      : Promise.resolve(null),
+    capabilities.canReadLimitRanges
+      ? safeMeasure('k8s.capacity.listLimitRanges', () => client.listLimitRanges(namespace))
+      : Promise.resolve(null),
+  ]);
+
+  // Treat node check as not performed if either listNodes or listAllPods failed
+  const hasNodesAndPods = rawNodes !== null && rawAllPods !== null;
+
+  return {
+    existingRuns,
+    nodes: hasNodesAndPods ? rawNodes : null,
+    allPods: hasNodesAndPods ? rawAllPods : null,
+    quotas,
+    limitRanges,
+  };
+}
+
+/**
  * Evaluates cluster capacity prior to deploying a TestRun (§9.7):
  * Step 1: Eligible nodes (nodeSelector/tolerations/affinity/unschedulable/Ready) minus scheduled pod requests + FFD bin packing.
  * Step 2: Namespace ResourceQuota and LimitRange validation.
@@ -873,6 +949,7 @@ export async function evaluateClusterCapacity(
     capacityCheck,
     autoscaling,
     currentUser,
+    timer,
   } = input;
 
   const requestedPods = plan.parallelism;
@@ -903,17 +980,23 @@ export async function evaluateClusterCapacity(
     };
   }
 
+  const snapshot =
+    input.prefetchedSnapshot ??
+    (await fetchClusterCapacitySnapshot({
+      namespace,
+      capabilities,
+      client,
+      timer,
+    }));
+
   const warnings: string[] = [];
   const reasons: string[] = [];
 
   // Check concurrent active TestRuns in the namespace
-  let activeTestRuns: ActiveTestRunInfo[] = [];
-  try {
-    const existingRuns = await client.listTestRuns(namespace);
-    activeTestRuns = collectActiveTestRuns(existingRuns, currentUser);
-  } catch {
-    // Non-fatal if TestRuns cannot be listed
-  }
+  const activeTestRuns: ActiveTestRunInfo[] =
+    snapshot.existingRuns !== null
+      ? collectActiveTestRuns(snapshot.existingRuns, currentUser)
+      : [];
 
   if (activeTestRuns.length > 0) {
     const users = Array.from(new Set(activeTestRuns.map((r) => r.user))).join(', ');
@@ -937,53 +1020,47 @@ export async function evaluateClusterCapacity(
   let nodeMaxPodsFittable: number | null = null;
   let singlePodFitsEligibleNode: boolean | null = null;
 
-  if (capabilities.canListNodes && capabilities.canListAllPods) {
-    try {
-      const [nodes, allPods] = await Promise.all([client.listNodes(), client.listAllPods()]);
-      nodeCheckPerformed = true;
-      totalNodeCount = nodes.length;
+  if (snapshot.nodes !== null && snapshot.allPods !== null) {
+    nodeCheckPerformed = true;
+    totalNodeCount = snapshot.nodes.length;
 
-      const nodeEval = evaluateNodesAndPods(
-        nodes,
-        allPods,
-        runnerSpec,
-        requestedPods,
-        footprint.requestCpuMillis,
-        footprint.requestMemoryBytes,
-        separate,
+    const nodeEval = evaluateNodesAndPods(
+      snapshot.nodes,
+      snapshot.allPods,
+      runnerSpec,
+      requestedPods,
+      footprint.requestCpuMillis,
+      footprint.requestMemoryBytes,
+      separate,
+    );
+
+    nodeSummaries = nodeEval.eligibleNodes;
+    eligibleNodeCount = nodeEval.eligibleNodes.length;
+    nodesFit = nodeEval.fits;
+    nodeMaxPodsFittable = nodeEval.maxPodsFittable;
+    singlePodFitsEligibleNode = nodeEval.singlePodFitsEligibleNode;
+
+    if (eligibleNodeCount === 0) {
+      reasons.push(
+        'No hay nodos elegibles que cumplan nodeSelector, tolerations, nodeAffinity y estado Ready/schedulable.',
       );
-
-      nodeSummaries = nodeEval.eligibleNodes;
-      eligibleNodeCount = nodeEval.eligibleNodes.length;
-      nodesFit = nodeEval.fits;
-      nodeMaxPodsFittable = nodeEval.maxPodsFittable;
-      singlePodFitsEligibleNode = nodeEval.singlePodFitsEligibleNode;
-
-      if (eligibleNodeCount === 0) {
-        reasons.push(
-          'No hay nodos elegibles que cumplan nodeSelector, tolerations, nodeAffinity y estado Ready/schedulable.',
-        );
-      } else if (!singlePodFitsEligibleNode) {
-        reasons.push(
-          `Un pod individual (${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU, ${formatBytesToK8sMemory(
-            footprint.requestMemoryBytes,
-          )} RAM) supera la capacidad allocatable de todos los nodos elegibles (${eligibleNodeCount}).`,
-        );
-      } else if (!nodesFit) {
-        const cpuStr =
-          footprint.requestCpuMillis > 0 ? ` × ${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU` : '';
-        const memStr =
-          footprint.requestMemoryBytes > 0
-            ? ` / ${formatBytesToK8sMemory(footprint.requestMemoryBytes)} RAM`
-            : '';
-        const separateNote = separate ? ' (con separate=true: máx 1 pod por nodo)' : '';
-        reasons.push(
-          `El plan requiere ${requestedPods} pods${cpuStr}${memStr}${separateNote}; hay capacidad inmediata para ${nodeMaxPodsFittable}.`,
-        );
-      }
-    } catch {
-      // Degrade gracefully to Step 2
-      nodeCheckPerformed = false;
+    } else if (!singlePodFitsEligibleNode) {
+      reasons.push(
+        `Un pod individual (${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU, ${formatBytesToK8sMemory(
+          footprint.requestMemoryBytes,
+        )} RAM) supera la capacidad allocatable de todos los nodos elegibles (${eligibleNodeCount}).`,
+      );
+    } else if (!nodesFit) {
+      const cpuStr =
+        footprint.requestCpuMillis > 0 ? ` × ${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU` : '';
+      const memStr =
+        footprint.requestMemoryBytes > 0
+          ? ` / ${formatBytesToK8sMemory(footprint.requestMemoryBytes)} RAM`
+          : '';
+      const separateNote = separate ? ' (con separate=true: máx 1 pod por nodo)' : '';
+      reasons.push(
+        `El plan requiere ${requestedPods} pods${cpuStr}${memStr}${separateNote}; hay capacidad inmediata para ${nodeMaxPodsFittable}.`,
+      );
     }
   }
 
@@ -993,44 +1070,34 @@ export async function evaluateClusterCapacity(
   let limitRangeViolations: LimitRangeViolation[] = [];
   let quotaMaxPodsAllowed: number | null = null;
 
-  if (capabilities.canReadResourceQuotas) {
-    try {
-      const quotas = await client.listResourceQuotas(namespace);
-      quotaCheckPerformed = true;
-      const quotaEval = evaluateResourceQuotas(
-        quotas,
-        requestedPods,
-        footprint.requestCpuMillis,
-        footprint.requestMemoryBytes,
-        footprint.limitCpuMillis,
-        footprint.limitMemoryBytes,
-      );
-      quotaViolations = quotaEval.violations;
-      quotaMaxPodsAllowed = quotaEval.maxPodsAllowed;
-      for (const v of quotaViolations) {
-        reasons.push(v.message);
-      }
-    } catch {
-      // Degrade gracefully
+  if (snapshot.quotas !== null) {
+    quotaCheckPerformed = true;
+    const quotaEval = evaluateResourceQuotas(
+      snapshot.quotas,
+      requestedPods,
+      footprint.requestCpuMillis,
+      footprint.requestMemoryBytes,
+      footprint.limitCpuMillis,
+      footprint.limitMemoryBytes,
+    );
+    quotaViolations = quotaEval.violations;
+    quotaMaxPodsAllowed = quotaEval.maxPodsAllowed;
+    for (const v of quotaViolations) {
+      reasons.push(v.message);
     }
   }
 
-  if (capabilities.canReadLimitRanges) {
-    try {
-      const limitRanges = await client.listLimitRanges(namespace);
-      quotaCheckPerformed = true;
-      limitRangeViolations = evaluateLimitRanges(
-        limitRanges,
-        footprint.requestCpuMillis,
-        footprint.requestMemoryBytes,
-        footprint.limitCpuMillis,
-        footprint.limitMemoryBytes,
-      );
-      for (const v of limitRangeViolations) {
-        reasons.push(v.message);
-      }
-    } catch {
-      // Degrade gracefully
+  if (snapshot.limitRanges !== null) {
+    quotaCheckPerformed = true;
+    limitRangeViolations = evaluateLimitRanges(
+      snapshot.limitRanges,
+      footprint.requestCpuMillis,
+      footprint.requestMemoryBytes,
+      footprint.limitCpuMillis,
+      footprint.limitMemoryBytes,
+    );
+    for (const v of limitRangeViolations) {
+      reasons.push(v.message);
     }
   }
 

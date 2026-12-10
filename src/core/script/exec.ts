@@ -55,7 +55,12 @@ function buildEnvArgs(envAtBuild?: Record<string, string>): string[] {
   return args;
 }
 
-function toK6ExecError(err: unknown, binary: string, action: string): ScriptError {
+function toK6ExecError(
+  err: unknown,
+  binary: string,
+  action: string,
+  scriptPath?: string,
+): ScriptError {
   const e = err as Error & { code?: string | number; stderr?: string; stdout?: string };
   if (e.code === 'ENOENT') {
     return new ScriptError(`k6 binary "${binary}" not found while running ${action}.`, {
@@ -66,7 +71,17 @@ function toK6ExecError(err: unknown, binary: string, action: string): ScriptErro
 
   const stderr = typeof e.stderr === 'string' ? e.stderr.trim() : '';
   const detail = stderr || e.message || 'Unknown error';
+  const isTsModuleError =
+    detail.includes('The moduleSpecifier') &&
+    (detail.includes("couldn't be found") || detail.includes('has no scheme')) &&
+    (Boolean(scriptPath?.toLowerCase().endsWith('.ts')) || detail.includes('.ts'));
+
   return new ScriptError(`k6 ${action} failed: ${detail}`, {
+    ...(isTsModuleError
+      ? {
+          hint: 'k6 native TypeScript requires explicit file extensions in relative imports (e.g. "./file.ts") and does not resolve tsconfig paths or node_modules. If this project uses a bundler (webpack/esbuild), run the compiled JS output or configure "script.dir" and "script.buildCommand" in k6ctl.yaml.',
+        }
+      : {}),
     cause: err,
   });
 }
@@ -105,7 +120,7 @@ export async function inspectScript(
   try {
     result = await execFileNoShell(binary, args);
   } catch (err) {
-    throw toK6ExecError(err, binary, 'inspect');
+    throw toK6ExecError(err, binary, 'inspect', scriptPath);
   }
 
   try {
@@ -137,7 +152,7 @@ export async function runK6Archive(
   try {
     await execFileNoShell(binary, args);
   } catch (err) {
-    throw toK6ExecError(err, binary, 'archive');
+    throw toK6ExecError(err, binary, 'archive', inputScriptPath);
   }
 
   if (!existsSync(outputTarPath)) {

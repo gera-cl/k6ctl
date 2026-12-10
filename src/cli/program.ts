@@ -1,7 +1,7 @@
 import { Command } from 'commander';
+import { registerAutoCommand } from './commands/auto';
 import { registerCompletionCommand } from './commands/completion';
 import { registerDoctorCommand } from './commands/doctor';
-import { registerHistoryCommand } from './commands/history';
 import { registerInitCommand } from './commands/init';
 import { registerLifecycleCommands } from './commands/lifecycle';
 import { registerMigrateCommand } from './commands/migrate';
@@ -97,13 +97,13 @@ export function createProgram(deps: ProgramDependencies = {}): Command {
     .option('--no-color', 'Disable colored output (also respects NO_COLOR and K6CTL_NO_COLOR)')
     .option('-y, --yes', 'Skip interactive confirmation prompts');
 
+  registerRunCommands(program, deps);
+  registerAutoCommand(program, deps);
+  registerLifecycleCommands(program, deps);
   registerInitCommand(program, deps);
   registerDoctorCommand(program, deps);
   registerMigrateCommand(program, deps);
   registerCompletionCommand(program, deps);
-  registerRunCommands(program, deps);
-  registerLifecycleCommands(program, deps);
-  registerHistoryCommand(program, deps);
 
   applyRecursiveConfig(program, deps);
 

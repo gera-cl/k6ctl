@@ -40,6 +40,7 @@ describe('migrateV1Config (v1 -> v2)', () => {
     const result = migrateV1Config(v1);
     expect(result.warnings).toEqual([]);
     expect(result.notes.length).toBeGreaterThan(0);
+    expect(result.notes.some((n) => n.includes('k6ctl auto run') && n.includes('auto:'))).toBe(true);
 
     const parsedYaml = yaml.load(result.yaml) as Record<string, unknown>;
     expect(parsedYaml).toEqual({

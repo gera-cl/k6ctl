@@ -268,7 +268,7 @@ export function formatEfficiencyReport(
   }
 
   if (savedToHistory) {
-    lines.push(gray('(guardado en el historial; el próximo run --smart lo usará)'));
+    lines.push(gray('(guardado en el historial; el próximo k6ctl auto run lo usará)'));
   }
 
   return lines.join('\n');

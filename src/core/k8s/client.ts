@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 import * as k8s from '@kubernetes/client-node';
 import { ClusterError, TimeoutError } from '../errors';
@@ -172,8 +174,202 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const EXEC_AUTH_DEDUP_WRAPPED = Symbol('k6ctl.execAuthDedupWrapped');
+const CREATE_AGENT_WRAPPED = Symbol('k6ctl.createAgentWrapped');
+const KUBECONFIG_CLEANUP = Symbol('k6ctl.kubeConfigCleanup');
+
+interface AuthenticatorLike {
+  getCredential?: ((user?: { name?: string }, ...rest: unknown[]) => Promise<unknown> | unknown) & {
+    [EXEC_AUTH_DEDUP_WRAPPED]?: boolean;
+  };
+}
+
+interface ClusterLike {
+  server?: string;
+  skipTLSVerify?: boolean;
+  proxyUrl?: string;
+}
+
+type CreateAgentFn = ((
+  cluster: ClusterLike | null | undefined,
+  agentOptions: https.AgentOptions | undefined,
+) => http.Agent | https.Agent) & {
+  [CREATE_AGENT_WRAPPED]?: boolean;
+};
+
+interface OptimizableKubeConfig {
+  authenticators?: unknown[];
+  custom_authenticators?: unknown[];
+  createAgent?: CreateAgentFn;
+  [KUBECONFIG_CLEANUP]?: () => void;
+}
+
+function updateHashValue(hash: crypto.Hash, label: string, value: unknown): void {
+  hash.update(label);
+  hash.update(':');
+  if (value === undefined) {
+    hash.update('undefined');
+  } else if (value === null) {
+    hash.update('null');
+  } else if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') {
+    hash.update(`${typeof value}=${String(value)}`);
+  } else if (Buffer.isBuffer(value)) {
+    hash.update('buf=');
+    hash.update(value);
+  } else if (ArrayBuffer.isView(value)) {
+    hash.update('view=');
+    hash.update(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+  } else if (Array.isArray(value)) {
+    hash.update(`arr[${value.length}]=`);
+    for (let i = 0; i < value.length; i++) {
+      updateHashValue(hash, String(i), value[i]);
+    }
+  } else if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    hash.update(`obj{${keys.length}}=`);
+    for (const k of keys) {
+      updateHashValue(hash, k, record[k]);
+    }
+  } else {
+    hash.update(String(value));
+  }
+  hash.update('\0');
+}
+
+function buildAgentCacheKey(
+  cluster: ClusterLike | null | undefined,
+  agentOptions: https.AgentOptions | undefined,
+): string {
+  const hash = crypto.createHash('sha256');
+  updateHashValue(hash, 'server', cluster?.server ?? '');
+  updateHashValue(hash, 'rejectUnauthorized', agentOptions?.rejectUnauthorized);
+  updateHashValue(hash, 'servername', agentOptions?.servername);
+  updateHashValue(hash, 'ca', agentOptions?.ca);
+  updateHashValue(hash, 'cert', agentOptions?.cert);
+  updateHashValue(hash, 'key', agentOptions?.key);
+  updateHashValue(hash, 'pfx', agentOptions?.pfx);
+  updateHashValue(hash, 'passphrase', agentOptions?.passphrase);
+  return hash.digest('hex');
+}
+
+/**
+ * Wraps a KubeConfig with in-flight ExecAuth deduplication and HTTP/HTTPS keep-alive agent reuse.
+ * Returns a cleanup callback that destroys cached agents.
+ */
+export function optimizeKubeConfig(kc: k8s.KubeConfig): () => void {
+  if (!kc || typeof kc !== 'object') {
+    return () => {};
+  }
+
+  const target = kc as unknown as OptimizableKubeConfig;
+
+  // Deduplicate concurrent credential fetches (e.g. ExecAuth subprocesses) per user
+  const authLists = [target.authenticators, target.custom_authenticators];
+  for (const list of authLists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const auth = item as AuthenticatorLike;
+      if (typeof auth.getCredential !== 'function' || auth.getCredential[EXEC_AUTH_DEDUP_WRAPPED]) {
+        continue;
+      }
+
+      const originalGetCredential = auth.getCredential;
+      const inFlight = new Map<string, Promise<unknown>>();
+      const dedupedGetCredential = function (
+        this: unknown,
+        user?: { name?: string },
+        ...rest: unknown[]
+      ): Promise<unknown> {
+        const key = user?.name ?? '__default__';
+        const existing = inFlight.get(key);
+        if (existing) {
+          return existing;
+        }
+
+        let raw: unknown;
+        try {
+          raw = originalGetCredential.call(this, user, ...rest);
+        } catch (err) {
+          return Promise.reject(err);
+        }
+
+        const promise = Promise.resolve(raw).finally(() => {
+          if (inFlight.get(key) === promise) {
+            inFlight.delete(key);
+          }
+        });
+        inFlight.set(key, promise);
+        return promise;
+      } as NonNullable<AuthenticatorLike['getCredential']>;
+
+      dedupedGetCredential[EXEC_AUTH_DEDUP_WRAPPED] = true;
+      auth.getCredential = dedupedGetCredential;
+    }
+  }
+
+  // Reuse keep-alive HTTP/HTTPS agents across API calls on the same KubeConfig
+  if (typeof target.createAgent === 'function') {
+    if (target.createAgent[CREATE_AGENT_WRAPPED]) {
+      return target[KUBECONFIG_CLEANUP] ?? (() => {});
+    }
+
+    const originalCreateAgent = target.createAgent;
+    const agents = new Map<string, http.Agent | https.Agent>();
+
+    const cachedCreateAgent = function (
+      this: unknown,
+      cluster: ClusterLike | null | undefined,
+      agentOptions: https.AgentOptions | undefined,
+    ): http.Agent | https.Agent {
+      if (cluster?.proxyUrl) {
+        return originalCreateAgent.call(this, cluster, agentOptions);
+      }
+      if (cluster?.server?.startsWith('http:') && !cluster.skipTLSVerify) {
+        return originalCreateAgent.call(this, cluster, agentOptions);
+      }
+
+      const key = buildAgentCacheKey(cluster, agentOptions);
+      const cached = agents.get(key);
+      if (cached) {
+        return cached;
+      }
+
+      const opts: https.AgentOptions = {
+        ...(agentOptions ?? {}),
+        keepAlive: true,
+        keepAliveMsecs: 15_000,
+        maxSockets: 16,
+      };
+      const agent =
+        cluster?.server?.startsWith('http:') && cluster.skipTLSVerify
+          ? new http.Agent(opts)
+          : new https.Agent(opts);
+
+      agents.set(key, agent);
+      return agent;
+    } as CreateAgentFn;
+
+    cachedCreateAgent[CREATE_AGENT_WRAPPED] = true;
+    target.createAgent = cachedCreateAgent;
+
+    const cleanup = (): void => {
+      for (const agent of agents.values()) {
+        agent.destroy();
+      }
+      agents.clear();
+    };
+    target[KUBECONFIG_CLEANUP] = cleanup;
+    return cleanup;
+  }
+
+  return target[KUBECONFIG_CLEANUP] ?? (() => {});
+}
+
 export class K8sClient {
   private kc?: k8s.KubeConfig;
+  private cleanupKubeConfig?: () => void;
   private _coreApi?: k8s.CoreV1Api;
   private _batchApi?: k8s.BatchV1Api;
   private _customApi?: k8s.CustomObjectsApi;
@@ -196,10 +392,11 @@ export class K8sClient {
     this._watch = deps.watch;
 
     if (deps.kubeConfig) {
-      this.kc = deps.kubeConfig;
       if (deps.context) {
-        this.applyContext(this.kc, deps.context);
+        this.applyContext(deps.kubeConfig, deps.context);
       }
+      this.kc = deps.kubeConfig;
+      this.cleanupKubeConfig = optimizeKubeConfig(this.kc);
     } else if (deps.context) {
       const kc = new k8s.KubeConfig();
       try {
@@ -209,6 +406,7 @@ export class K8sClient {
       }
       this.applyContext(kc, deps.context);
       this.kc = kc;
+      this.cleanupKubeConfig = optimizeKubeConfig(kc);
     }
   }
 
@@ -238,8 +436,13 @@ export class K8sClient {
         throw wrapClusterError('Failed to load kubeconfig', err);
       }
       this.kc = kc;
+      this.cleanupKubeConfig = optimizeKubeConfig(kc);
     }
     return this.kc;
+  }
+
+  close(): void {
+    this.cleanupKubeConfig?.();
   }
 
   get coreApi(): k8s.CoreV1Api {
@@ -313,6 +516,32 @@ export class K8sClient {
 
   getClusterServer(): string | undefined {
     return this.getKubeConfig().getCurrentCluster()?.server;
+  }
+
+  getCacheScope(): { server: string; context: string } | null {
+    if (
+      !this.kc &&
+      (this._coreApi ||
+        this._batchApi ||
+        this._customApi ||
+        this._authApi ||
+        this._apiExtensionsApi ||
+        this._metrics)
+    ) {
+      return null;
+    }
+
+    try {
+      const kc = this.getKubeConfig();
+      const server = kc.getCurrentCluster()?.server;
+      if (!server) {
+        return null;
+      }
+      const context = kc.getCurrentContext() || 'default';
+      return { server, context };
+    } catch {
+      return null;
+    }
   }
 
   // --- TestRuns ---
@@ -437,16 +666,22 @@ export class K8sClient {
     }
   }
 
-  async listAllPods(namespace?: string, labelSelector?: string): Promise<k8s.V1Pod[]> {
+  async listAllPods(
+    namespace?: string,
+    labelSelector?: string,
+    opts: { fieldSelector?: string } = {},
+  ): Promise<k8s.V1Pod[]> {
     try {
       const res =
         namespace !== undefined
           ? await this.coreApi.listNamespacedPod({
               namespace,
               ...(labelSelector ? { labelSelector } : {}),
+              ...(opts.fieldSelector ? { fieldSelector: opts.fieldSelector } : {}),
             })
           : await this.coreApi.listPodForAllNamespaces({
               ...(labelSelector ? { labelSelector } : {}),
+              ...(opts.fieldSelector ? { fieldSelector: opts.fieldSelector } : {}),
             });
       return res.items ?? [];
     } catch (err) {

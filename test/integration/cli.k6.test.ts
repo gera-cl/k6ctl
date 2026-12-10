@@ -72,7 +72,7 @@ export default function () { http.get('https://test.k6.io'); }
     });
 
     await program.parseAsync(
-      ['plan', arrivalScript, '--offline', '--iteration-duration', '2s', '-o', 'json', '-v'],
+      ['auto', 'plan', arrivalScript, '--offline', '--iteration-duration', '2s', '-o', 'json', '-v'],
       { from: 'user' },
     );
 

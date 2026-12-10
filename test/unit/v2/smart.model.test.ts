@@ -256,7 +256,7 @@ describe('smart model (calculateSmartPlan)', () => {
         inspect,
         smartEnabled: false,
       }),
-    ).toThrow(/--smart/);
+    ).toThrow(/k6ctl auto/);
   });
 
   test('sizes pod resources for burstable vs guaranteed QoS and emits ratio warning when > 2x', () => {

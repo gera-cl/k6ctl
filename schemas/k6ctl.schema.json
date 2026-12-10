@@ -1,6 +1,6 @@
 {
   "title": "k6ctl v2 Configuration",
-  "description": "Configuration schema for k6ctl.yaml (v2.0.0)",
+  "description": "Configuration schema for k6ctl.yaml (v2.1.0)",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
@@ -16,17 +16,9 @@
       "type": "string"
     },
     "parallelism": {
-      "anyOf": [
-        {
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
-        },
-        {
-          "type": "string",
-          "const": "auto"
-        }
-      ]
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     },
     "cleanupPolicy": {
       "default": "on-success",
@@ -938,17 +930,54 @@
               "type": "string"
             }
           }
+        },
+        "dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "include": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "exclude": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "buildCommand": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buildWorkingDir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buildTimeout": {
+          "default": "120s",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "number",
+              "minimum": 0
+            }
+          ]
         }
       }
     },
-    "smart": {
+    "auto": {
       "default": {},
       "type": "object",
       "properties": {
-        "enabled": {
-          "default": false,
-          "type": "boolean"
-        },
         "iterationDuration": {
           "default": "30s",
           "anyOf": [

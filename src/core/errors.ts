@@ -161,6 +161,7 @@ export interface FormattedError {
 export function formatError(err: unknown, opts: FormatErrorOptions = {}): FormattedError {
   const output = opts.output ?? 'table';
   const verbose = opts.verbose ?? false;
+  const includeDebugDetails = verbose && !(err instanceof UserAbortError);
 
   let exitCode: number = ExitCode.ERROR;
   let errorType = 'Error';
@@ -198,10 +199,10 @@ export function formatError(err: unknown, opts: FormatErrorOptions = {}): Format
   if (details && Object.keys(details).length > 0) {
     errorPayload.details = details;
   }
-  if (verbose && cause !== undefined) {
+  if (includeDebugDetails && cause !== undefined) {
     errorPayload.cause = cause instanceof Error ? cause.message : String(cause);
   }
-  if (verbose && stack) {
+  if (includeDebugDetails && stack) {
     errorPayload.stack = stack;
   }
 
@@ -227,10 +228,10 @@ export function formatError(err: unknown, opts: FormatErrorOptions = {}): Format
   if (hint) {
     lines.push(`Hint: ${hint}`);
   }
-  if (verbose && cause !== undefined) {
+  if (includeDebugDetails && cause !== undefined) {
     lines.push(`Cause: ${cause instanceof Error ? cause.message : String(cause)}`);
   }
-  if (verbose && stack) {
+  if (includeDebugDetails && stack) {
     lines.push(stack);
   }
 

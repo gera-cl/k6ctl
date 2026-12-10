@@ -144,6 +144,7 @@ export function registerDoctorCommand(program: Command, deps: ProgramDependencie
   program
     .command('doctor')
     .description('Verify local k6 binary, config, kubeconfig, k6-operator CRD, and RBAC capabilities')
+    .helpGroup('Setup & Diagnostics:')
     .action(async (_opts: Record<string, unknown>, cmd: Command) => {
       const globals = extractGlobalFlags(cmd);
       const checks: DoctorCheckItem[] = [];
@@ -317,6 +318,7 @@ export function registerDoctorCommand(program: Command, deps: ProgramDependencie
       if (connected && client) {
         capabilities = await detectClusterCapabilities(client, namespace, {
           probeMetricsServer: true,
+          bypassCache: true,
         });
 
         const effectiveArgsMode =
@@ -439,7 +441,7 @@ export function registerDoctorCommand(program: Command, deps: ProgramDependencie
             warnDetail: capabilities.canReadPodMetrics
               ? 'RBAC allowed, but metrics-server did not respond'
               : 'unavailable or missing metrics.k8s.io permission',
-            fallback: 'Smart v2 will use configured smart.memoryPerVU and skip pod CPU/RAM utilization.',
+            fallback: 'k6ctl auto will use configured auto.memoryPerVU and skip pod CPU/RAM utilization.',
           },
         ];
 

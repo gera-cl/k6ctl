@@ -5,7 +5,7 @@ import { parseDurationToSeconds } from '../units';
 import { gray } from '../../ui/colors';
 import { getLoggerConfig, logger } from '../../ui/logger';
 
-export type HookPhase = 'preRun' | 'postRun';
+export type HookPhase = 'build' | 'preRun' | 'postRun';
 export type HookRunOutcome = 'passed' | 'failed' | 'stopped' | 'error' | 'timeout';
 
 export interface HookDefinition {
@@ -17,9 +17,9 @@ export interface HookDefinition {
 }
 
 export interface HookExecutionContext {
-  scriptPath: string;
+  scriptPath?: string;
   namespace: string;
-  parallelism: number;
+  parallelism?: number;
   profile: string;
   phase: HookPhase;
   runName?: string;
@@ -56,12 +56,17 @@ function buildHookEnv(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
-    K6CTL_SCRIPT_PATH: context.scriptPath,
     K6CTL_NAMESPACE: context.namespace,
-    K6CTL_PARALLELISM: String(context.parallelism),
     K6CTL_PROFILE: context.profile,
     K6CTL_HOOK_PHASE: context.phase,
   };
+
+  if (context.scriptPath !== undefined) {
+    env.K6CTL_SCRIPT_PATH = context.scriptPath;
+  }
+  if (context.parallelism !== undefined) {
+    env.K6CTL_PARALLELISM = String(context.parallelism);
+  }
 
   if (context.phase === 'postRun') {
     if (context.runName !== undefined) {

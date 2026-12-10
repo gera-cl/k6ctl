@@ -3,6 +3,7 @@ import { existsSync, promises as fs, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as tar from 'tar';
+import type { PhaseTimer } from '../../ui/timing';
 import { ScriptError } from '../errors';
 import { sanitizeK8sLabel } from '../units';
 import { inspectScript, runK6Archive } from './exec';
@@ -19,6 +20,7 @@ export interface BuildScriptArchiveOptions {
   inspectResult?: K6InspectResult;
   calibrateScenarios?: Record<string, K6ScenarioConfig>;
   metadataModifier?: (metadata: Record<string, unknown>) => void;
+  timer?: PhaseTimer;
 }
 
 function collectScenarioNamesAndExecs(
@@ -125,61 +127,70 @@ export async function buildScriptArchive(
     const archiveFilename = `archive-${baseName}-${crypto.randomBytes(4).toString('hex')}.tar`;
     const archivePath = path.join(outDir, archiveFilename);
 
-    await runK6Archive(archiveInputPath, archivePath, {
-      binary,
-      envAtBuild: opts.envAtBuild,
-    });
-
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'k6ctl-archive-'));
-    const extractDir = path.join(tempRoot, 'extracted');
-
-    let codeHash: string;
-    let optionsHash: string;
-
-    try {
-      await fs.mkdir(extractDir, { recursive: true });
-      await tar.x({
-        file: archivePath,
-        cwd: extractDir,
+    const runArchive = () =>
+      runK6Archive(archiveInputPath, archivePath, {
+        binary,
+        envAtBuild: opts.envAtBuild,
       });
-
-      const hashes = await computeDeterministicArchiveHashes(extractDir, {
-        wrapperFilename,
-      });
-      codeHash = hashes.codeHash;
-      optionsHash = hashes.optionsHash;
-
-      const hasEnvAtBuild = Boolean(opts.envAtBuild && Object.keys(opts.envAtBuild).length > 0);
-      if (opts.metadataModifier || hasEnvAtBuild) {
-        const metadataPath = path.join(extractDir, 'metadata.json');
-        const raw = await fs.readFile(metadataPath, 'utf8');
-        const metadata = JSON.parse(raw) as Record<string, unknown>;
-
-        // Sanitize build-time env vars so secrets/env never leak into ConfigMap/PVC (§10)
-        if (hasEnvAtBuild) {
-          metadata.env = {};
-        }
-
-        if (opts.metadataModifier) {
-          opts.metadataModifier(metadata);
-        }
-
-        await fs.writeFile(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
-
-        // Recompress ALL top-level entries dynamically (fix B14: preserves https/, file/, data, etc.)
-        const entries = orderArchiveEntries(await fs.readdir(extractDir));
-        await tar.c(
-          {
-            file: archivePath,
-            cwd: extractDir,
-            preservePaths: false,
-          },
-          entries,
-        );
-      }
-    } finally {
-      await fs.rm(tempRoot, { recursive: true, force: true });
+    if (opts.timer) {
+      await opts.timer.measure('script.archive.k6Archive', runArchive);
+    } else {
+      await runArchive();
     }
+
+    const extractAndHash = async (): Promise<{ codeHash: string; optionsHash: string }> => {
+      const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'k6ctl-archive-'));
+      const extractDir = path.join(tempRoot, 'extracted');
+
+      try {
+        await fs.mkdir(extractDir, { recursive: true });
+        await tar.x({
+          file: archivePath,
+          cwd: extractDir,
+        });
+
+        const hashes = await computeDeterministicArchiveHashes(extractDir, {
+          wrapperFilename,
+        });
+
+        const hasEnvAtBuild = Boolean(opts.envAtBuild && Object.keys(opts.envAtBuild).length > 0);
+        if (opts.metadataModifier || hasEnvAtBuild) {
+          const metadataPath = path.join(extractDir, 'metadata.json');
+          const raw = await fs.readFile(metadataPath, 'utf8');
+          const metadata = JSON.parse(raw) as Record<string, unknown>;
+
+          // Sanitize build-time env vars so secrets/env never leak into ConfigMap/PVC (§10)
+          if (hasEnvAtBuild) {
+            metadata.env = {};
+          }
+
+          if (opts.metadataModifier) {
+            opts.metadataModifier(metadata);
+          }
+
+          await fs.writeFile(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+
+          // Recompress ALL top-level entries dynamically (fix B14: preserves https/, file/, data, etc.)
+          const entries = orderArchiveEntries(await fs.readdir(extractDir));
+          await tar.c(
+            {
+              file: archivePath,
+              cwd: extractDir,
+              preservePaths: false,
+            },
+            entries,
+          );
+        }
+
+        return hashes;
+      } finally {
+        await fs.rm(tempRoot, { recursive: true, force: true });
+      }
+    };
+
+    const { codeHash, optionsHash } = opts.timer
+      ? await opts.timer.measure('script.archive.extractAndHash', extractAndHash)
+      : await extractAndHash();
 
     const archiveSize = statSync(archivePath).size;
 

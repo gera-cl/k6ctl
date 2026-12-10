@@ -47,7 +47,7 @@ export function getK6ctlVersion(): string {
     }
   }
 
-  cachedVersion = '2.0.0';
+  cachedVersion = '2.1.0';
   return cachedVersion;
 }
 
@@ -312,23 +312,20 @@ export function parseKeyValueFlags(
   return result;
 }
 
-export function parseParallelismFlag(val?: string): number | 'auto' | undefined {
+export function parseParallelismFlag(val?: string): number | undefined {
   if (val === undefined) {
     return undefined;
   }
-  const trimmed = val.trim().toLowerCase();
-  if (trimmed === 'auto') {
-    return 'auto';
-  }
+  const trimmed = val.trim();
   if (!/^\d+$/.test(trimmed)) {
     throw new ValidationError(
-      `Invalid --parallelism value "${val}": expected a positive integer or "auto".`,
+      `Invalid --parallelism value "${val}": expected a positive integer >= 1.`,
     );
   }
   const num = Number(trimmed);
   if (!Number.isSafeInteger(num) || num < 1) {
     throw new ValidationError(
-      `Invalid --parallelism value "${val}": must be a positive integer >= 1 or "auto".`,
+      `Invalid --parallelism value "${val}": expected a positive integer >= 1.`,
     );
   }
   return num;

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import type https from 'node:https';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, jest, test } from '@jest/globals';
 import type * as k8s from '@kubernetes/client-node';
@@ -30,7 +30,7 @@ jest.mock('@kubernetes/client-node', () => ({
 }));
 
 import { ClusterError } from '../../../src/core/errors';
-import { K8sClient } from '../../../src/core/k8s/client';
+import { K8sClient, optimizeKubeConfig } from '../../../src/core/k8s/client';
 import { getRunnerStatus, stopRunnerGracefully } from '../../../src/core/k8s/proxy';
 import {
   K6_GROUP,
@@ -312,6 +312,176 @@ describe('K8sClient core operations', () => {
     expect(samples[0].podName).toBe('run-1-abc');
     expect(samples[0].cpuMillis).toBe(300); // 250m + 50m (50_000_000n)
     expect(samples[0].memoryBytes).toBe((128 + 64) * 1024 * 1024);
+  });
+
+  test('listAllPods passes fieldSelector for both namespaced and cluster-wide queries', async () => {
+    const listNamespacedPod = jest.fn(async (_req: Record<string, unknown>) => ({ items: [] }));
+    const listPodForAllNamespaces = jest.fn(async (_req: Record<string, unknown>) => ({ items: [] }));
+    const coreApi = {
+      listNamespacedPod,
+      listPodForAllNamespaces,
+    } as unknown as k8s.CoreV1Api;
+
+    const client = new K8sClient({ coreApi });
+    await client.listAllPods('perf', 'app=k6', { fieldSelector: 'status.phase=Running' });
+    expect(listNamespacedPod).toHaveBeenCalledWith({
+      namespace: 'perf',
+      labelSelector: 'app=k6',
+      fieldSelector: 'status.phase=Running',
+    });
+
+    await client.listAllPods(undefined, undefined, {
+      fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed',
+    });
+    expect(listPodForAllNamespaces).toHaveBeenCalledWith({
+      fieldSelector: 'status.phase!=Succeeded,status.phase!=Failed',
+    });
+  });
+
+  test('getCacheScope returns null when mock APIs are injected without kubeConfig, and scope when kubeConfig exists', () => {
+    const mockOnlyClient = new K8sClient({
+      authApi: {} as k8s.AuthorizationV1Api,
+    });
+    expect(mockOnlyClient.getCacheScope()).toBeNull();
+
+    const kc = createFakeKubeConfig({
+      contexts: [{ name: 'prod', server: 'https://prod.example.com' }],
+      currentContext: 'prod',
+    });
+    const scopedClient = new K8sClient({ kubeConfig: kc });
+    expect(scopedClient.getCacheScope()).toEqual({
+      server: 'https://prod.example.com',
+      context: 'prod',
+    });
+  });
+
+  test('deduplicates concurrent ExecAuth getCredential calls per user and clears in-flight entry after settlement', async () => {
+    let resolveFirst!: (val: unknown) => void;
+    const rawGetCredential = jest.fn(
+      (user?: { name?: string }) =>
+        new Promise((resolve) => {
+          if (user?.name === 'gke-user' && rawGetCredential.mock.calls.length === 1) {
+            resolveFirst = resolve;
+          } else {
+            resolve({ status: { token: `tok-${user?.name ?? 'anon'}-${rawGetCredential.mock.calls.length}` } });
+          }
+        }),
+    );
+
+    const execAuth = { getCredential: rawGetCredential };
+    const fakeKc = {
+      ...createFakeKubeConfig({
+        contexts: [{ name: 'gke', server: 'https://gke.example.com' }],
+        currentContext: 'gke',
+      }),
+      authenticators: [execAuth],
+    } as unknown as k8s.KubeConfig;
+
+    // Wrapping twice must remain idempotent
+    new K8sClient({ kubeConfig: fakeKc });
+    optimizeKubeConfig(fakeKc);
+
+    const p1 = execAuth.getCredential({ name: 'gke-user' });
+    const p2 = execAuth.getCredential({ name: 'gke-user' });
+    const pOther = execAuth.getCredential({ name: 'other-user' });
+
+    // Only one call for gke-user + one call for other-user
+    expect(rawGetCredential).toHaveBeenCalledTimes(2);
+
+    resolveFirst({ status: { token: 'shared-token' } });
+    const [r1, r2, rOther] = await Promise.all([p1, p2, pOther]);
+    expect(r1).toEqual({ status: { token: 'shared-token' } });
+    expect(r2).toBe(r1);
+    expect(rOther).toEqual({ status: { token: 'tok-other-user-2' } });
+
+    // Once settled, a subsequent call invokes getCredential again
+    const r3 = await execAuth.getCredential({ name: 'gke-user' });
+    expect(rawGetCredential).toHaveBeenCalledTimes(3);
+    expect(r3).toEqual({ status: { token: 'tok-gke-user-3' } });
+  });
+
+  test('reuses keep-alive HTTP/HTTPS agents, bypasses cache for proxy URLs, and destroys cached agents on close()', () => {
+    const proxyAgentSentinel = new http.Agent();
+    const originalCreateAgent = jest.fn(
+      (
+        cluster: { server?: string; skipTLSVerify?: boolean; proxyUrl?: string } | null,
+        _agentOptions?: https.AgentOptions,
+      ) => {
+        if (cluster?.proxyUrl) {
+          return proxyAgentSentinel;
+        }
+        if (cluster?.server?.startsWith('http:') && !cluster.skipTLSVerify) {
+          throw new Error('HTTP protocol is not allowed when skipTLSVerify is not set or false');
+        }
+        return new https.Agent();
+      },
+    );
+
+    const fakeKc = {
+      ...createFakeKubeConfig({
+        contexts: [{ name: 'prod', server: 'https://prod.example.com' }],
+        currentContext: 'prod',
+      }),
+      createAgent: originalCreateAgent,
+    } as unknown as k8s.KubeConfig;
+
+    const client = new K8sClient({ kubeConfig: fakeKc });
+    const createAgent = (fakeKc as unknown as { createAgent: typeof originalCreateAgent }).createAgent;
+
+    const tlsOpts: https.AgentOptions = {
+      ca: Buffer.from('test-ca-pem'),
+      rejectUnauthorized: true,
+    };
+    const agent1 = createAgent({ server: 'https://prod.example.com' }, tlsOpts);
+    const agent2 = createAgent({ server: 'https://prod.example.com' }, {
+      ca: Buffer.from('test-ca-pem'),
+      rejectUnauthorized: true,
+    });
+    expect(agent1).toBeInstanceOf(https.Agent);
+    expect(agent2).toBe(agent1);
+    expect((agent1 as https.Agent & { keepAlive?: boolean }).keepAlive).toBe(true);
+    expect(agent1.maxSockets).toBe(16);
+    expect(originalCreateAgent).not.toHaveBeenCalled();
+
+    // Different TLS options get a distinct cached agent
+    const agent3 = createAgent({ server: 'https://prod.example.com' }, { rejectUnauthorized: false });
+    expect(agent3).not.toBe(agent1);
+
+    // HTTP with skipTLSVerify reuses an http.Agent
+    const httpAgent1 = createAgent({ server: 'http://127.0.0.1:8080', skipTLSVerify: true }, {});
+    const httpAgent2 = createAgent({ server: 'http://127.0.0.1:8080', skipTLSVerify: true }, {});
+    expect(httpAgent1).toBeInstanceOf(http.Agent);
+    expect(httpAgent1).not.toBeInstanceOf(https.Agent);
+    expect(httpAgent2).toBe(httpAgent1);
+
+    // HTTP without skipTLSVerify delegates error to original createAgent
+    expect(() => createAgent({ server: 'http://127.0.0.1:8080', skipTLSVerify: false }, {})).toThrow(
+      'HTTP protocol is not allowed',
+    );
+
+    // Proxy URL bypasses cache and delegates directly to original createAgent
+    const proxyAgent = createAgent(
+      { server: 'https://prod.example.com', proxyUrl: 'http://proxy.local:3128' },
+      tlsOpts,
+    );
+    expect(proxyAgent).toBe(proxyAgentSentinel);
+    expect(originalCreateAgent).toHaveBeenCalledTimes(2);
+
+    // close() destroys all cached agents and clears the cache
+    const destroySpy1 = jest.spyOn(agent1, 'destroy');
+    const destroySpy3 = jest.spyOn(agent3, 'destroy');
+    const destroySpyHttp = jest.spyOn(httpAgent1, 'destroy');
+
+    client.close();
+    expect(destroySpy1).toHaveBeenCalledTimes(1);
+    expect(destroySpy3).toHaveBeenCalledTimes(1);
+    expect(destroySpyHttp).toHaveBeenCalledTimes(1);
+
+    // Subsequent call creates a fresh agent
+    const agentAfterClose = createAgent({ server: 'https://prod.example.com' }, tlsOpts);
+    expect(agentAfterClose).not.toBe(agent1);
+    client.close();
+    proxyAgentSentinel.destroy();
   });
 });
 

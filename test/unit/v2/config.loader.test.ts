@@ -9,6 +9,7 @@ import {
   parseProfileList,
   resolveUserIdentity,
 } from '../../../src/core/config/loader';
+import { generateK6ctlJsonSchema } from '../../../src/core/config/schema';
 
 describe('config loader (§6)', () => {
   let tmpDir: string;
@@ -55,7 +56,7 @@ describe('config loader (§6)', () => {
       quiet: true,
       separate: false,
     });
-    expect(loaded.config.smart.historyMaxAgeDays).toBe(14);
+    expect(loaded.config.auto.historyMaxAgeDays).toBe(14);
     expect(loaded.runtime).toEqual({ output: 'table', noColor: false, yes: false });
     expect(loaded.user).toBe('tester');
     expect(loaded.sources.namespace).toBe('default');
@@ -81,7 +82,7 @@ describe('config loader (§6)', () => {
         '      BASE_URL: https://preprod.example.com',
         '      TO_REMOVE: null',
         '  smoke:',
-        '    smart: { enabled: true }',
+        '    auto: { tolerance: 2 }',
         '    runner:',
         '      resources:',
         '        requests: { cpu: 250m }',
@@ -102,10 +103,10 @@ describe('config loader (§6)', () => {
     expect(loaded.config.namespace).toBe('perf-preprod');
     expect(loaded.config.context).toBe('base-ctx');
     expect(loaded.config.env).toEqual({ BASE_URL: 'https://preprod.example.com' });
-    expect(loaded.config.smart.enabled).toBe(true);
+    expect(loaded.config.auto.tolerance).toBe(2);
     expect(loaded.config.runner.resources?.requests).toEqual({ cpu: '250m', memory: '1Gi' });
     expect(loaded.sources.namespace).toBe('profile:preprod');
-    expect(loaded.sources['smart.enabled']).toBe('profile:smoke');
+    expect(loaded.sources['auto.tolerance']).toBe('profile:smoke');
   });
 
   test('enforces full precedence: CLI > K6CTL_* > profiles > base > defaults', () => {
@@ -241,6 +242,31 @@ describe('config loader (§6)', () => {
     }
   });
 
+  test('rejects legacy smart section with helpful rename hint and enforces positive integer parallelism', () => {
+    const cfgPath = path.join(tmpDir, 'k6ctl.yaml');
+    fs.writeFileSync(cfgPath, 'namespace: perf\nsmart:\n  enabled: true\n', 'utf8');
+
+    try {
+      loadConfig({ cwd: tmpDir, env: {} });
+      throw new Error('Expected ConfigError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConfigError);
+      expect((err as ConfigError).hint).toBe(
+        'The "smart" config section was renamed to "auto" (and "smart.enabled" was removed; use "k6ctl auto run" instead).',
+      );
+    }
+
+    // parallelism: "auto" is no longer valid in config
+    fs.writeFileSync(cfgPath, 'namespace: perf\nparallelism: auto\n', 'utf8');
+    expect(() => loadConfig({ cwd: tmpDir, env: {} })).toThrow(ConfigError);
+
+    // Positive integer parallelism is valid
+    fs.writeFileSync(cfgPath, 'namespace: perf\nparallelism: 4\nauto:\n  tolerance: 4\n', 'utf8');
+    const loaded = loadConfig({ cwd: tmpDir, env: {} });
+    expect(loaded.config.parallelism).toBe(4);
+    expect(loaded.config.auto.tolerance).toBe(4);
+  });
+
   test('parseProfileList supports comma-separated and repeated values', () => {
     expect(parseProfileList('preprod,smoke')).toEqual(['preprod', 'smoke']);
     expect(parseProfileList(['preprod,smoke', 'debug'])).toEqual(['preprod', 'smoke', 'debug']);
@@ -263,5 +289,65 @@ describe('config loader (§6)', () => {
     ).toBe('octocat');
 
     expect(resolveUserIdentity({ GITLAB_USER_LOGIN: 'ci.runner' }, tmpDir)).toBe('ci.runner');
+  });
+
+  test('loads script discovery and build settings with defaults and generates valid JSON schema', () => {
+    const defaults = loadConfig({ cwd: tmpDir, env: { K6CTL_USER: 'dev' } });
+    expect(defaults.config.script).toMatchObject({
+      storage: 'auto',
+      include: [],
+      exclude: [],
+      buildTimeout: '120s',
+    });
+    expect(defaults.config.script.dir).toBeUndefined();
+    expect(defaults.config.script.buildCommand).toBeUndefined();
+    expect(defaults.config.script.buildWorkingDir).toBeUndefined();
+
+    const cfgPath = path.join(tmpDir, 'k6ctl.yaml');
+    fs.writeFileSync(
+      cfgPath,
+      [
+        'script:',
+        '  dir: ./dist',
+        '  include:',
+        '    - "**/*.test.js"',
+        '  exclude:',
+        '    - "**/helpers/**"',
+        '  buildCommand: npm run build',
+        '  buildWorkingDir: ./packages/k6',
+        '  buildTimeout: 180s',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const loaded = loadConfig({ cwd: tmpDir, env: { K6CTL_USER: 'dev' } });
+    expect(loaded.config.script.dir).toBe('./dist');
+    expect(loaded.config.script.include).toEqual(['**/*.test.js']);
+    expect(loaded.config.script.exclude).toEqual(['**/helpers/**']);
+    expect(loaded.config.script.buildCommand).toBe('npm run build');
+    expect(loaded.config.script.buildWorkingDir).toBe('./packages/k6');
+    expect(loaded.config.script.buildTimeout).toBe('180s');
+
+    const jsonSchema = generateK6ctlJsonSchema() as {
+      properties?: {
+        auto?: { properties?: Record<string, unknown> };
+        smart?: unknown;
+        script?: { properties?: Record<string, unknown> };
+      };
+    };
+    expect(jsonSchema.properties).toHaveProperty('auto');
+    expect(jsonSchema.properties).not.toHaveProperty('smart');
+    expect(jsonSchema.properties?.auto?.properties).not.toHaveProperty('enabled');
+    const scriptProps = jsonSchema.properties?.script?.properties ?? {};
+    expect(scriptProps).toHaveProperty('dir');
+    expect(scriptProps).toHaveProperty('include');
+    expect(scriptProps).toHaveProperty('exclude');
+    expect(scriptProps).toHaveProperty('buildCommand');
+    expect(scriptProps).toHaveProperty('buildWorkingDir');
+    expect(scriptProps).toHaveProperty('buildTimeout');
+
+    // Invalid buildTimeout fails validation cleanly
+    fs.writeFileSync(cfgPath, 'script:\n  buildTimeout: not-a-duration\n', 'utf8');
+    expect(() => loadConfig({ cwd: tmpDir, env: { K6CTL_USER: 'dev' } })).toThrow(ConfigError);
   });
 });

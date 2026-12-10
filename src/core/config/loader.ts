@@ -28,8 +28,7 @@ export interface LoadConfigOptions {
   binary?: string;
   cleanupPolicy?: CleanupPolicy;
   envAsSecret?: boolean;
-  smart?: boolean;
-  parallelism?: number | 'auto';
+  parallelism?: number;
   output?: OutputFormat;
   noColor?: boolean;
   yes?: boolean;
@@ -218,7 +217,7 @@ const TRACKED_PATHS = [
   'envAsSecret',
   'runner.image',
   'k6.binary',
-  'smart.enabled',
+  'auto.tolerance',
 ] as const;
 
 export function loadConfig(cliOptions: LoadConfigOptions = {}): LoadedConfig {
@@ -334,16 +333,21 @@ export function loadConfig(cliOptions: LoadConfigOptions = {}): LoadedConfig {
       })
       .join('\n');
 
+    const hasLegacySmart = 'smart' in rawConfig || 'smart' in interpolated;
     const looksLikeV1 =
       (configPath && path.basename(configPath) === 'k6ctl.config.json') ||
       'prometheus' in rawConfig ||
       'arguments' in rawConfig ||
       'cleanup' in rawConfig;
 
-    throw new ConfigError(`Invalid k6ctl configuration:\n${issues}`, {
-      hint: looksLikeV1
+    const hint = hasLegacySmart
+      ? 'The "smart" config section was renamed to "auto" (and "smart.enabled" was removed; use "k6ctl auto run" instead).'
+      : looksLikeV1
         ? 'This looks like a v1 config file. Run "k6ctl migrate-config" to migrate to v2.'
-        : undefined,
+        : undefined;
+
+    throw new ConfigError(`Invalid k6ctl configuration:\n${issues}`, {
+      hint,
       details: { configPath },
     });
   }
@@ -418,10 +422,6 @@ export function loadConfig(cliOptions: LoadConfigOptions = {}): LoadedConfig {
   if (cliOptions.envAsSecret !== undefined) {
     config.envAsSecret = cliOptions.envAsSecret;
     sources['envAsSecret'] = 'cli';
-  }
-  if (cliOptions.smart !== undefined) {
-    config.smart.enabled = cliOptions.smart;
-    sources['smart.enabled'] = 'cli';
   }
   if (cliOptions.parallelism !== undefined) {
     config.parallelism = cliOptions.parallelism;

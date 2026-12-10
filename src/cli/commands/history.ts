@@ -56,12 +56,12 @@ async function resolveHistoryRecord(
   if (hashMatches.length > 1) {
     throw new ValidationError(
       `Code hash "${trimmed}" matches multiple records: ${hashMatches.map((r) => r.id).join(', ')}.`,
-      { hint: 'Specify the full history ID from `k6ctl history ls`.' },
+      { hint: 'Specify the full history ID from `k6ctl auto history ls`.' },
     );
   }
 
   throw new ValidationError(`History record "${trimmed}" not found.`, {
-    hint: 'Run `k6ctl history ls` to view available records.',
+    hint: 'Run `k6ctl auto history ls` to view available records.',
   });
 }
 
@@ -189,10 +189,10 @@ function formatHistoryDetail(rec: HistoryRecord): string {
   return lines.join('\n');
 }
 
-export function registerHistoryCommand(program: Command, deps: ProgramDependencies = {}): void {
-  const historyCmd = program
+export function registerHistoryCommand(parentCmd: Command, deps: ProgramDependencies = {}): void {
+  const historyCmd = parentCmd
     .command('history')
-    .description('Manage local Smart v2 calibration and run history')
+    .description('Manage local auto-sizing calibration and run history')
     .action(async (_opts: Record<string, unknown>, cmd: Command) => {
       const globals = extractGlobalFlags(cmd);
       const ctx = initRuntimeContext(globals, { ...deps, skipConfigLoad: true });
@@ -241,7 +241,7 @@ export function registerHistoryCommand(program: Command, deps: ProgramDependenci
 
         if (!opts.all && !idOrHash) {
           throw new ValidationError('Specify a history record ID/hash or pass --all.', {
-            hint: 'Example: `k6ctl history rm <id>` or `k6ctl history rm --all`.',
+            hint: 'Example: `k6ctl auto history rm <id>` or `k6ctl auto history rm --all`.',
           });
         }
 

@@ -310,7 +310,7 @@ export function calculateSmartPlan(input: CalculateSmartPlanInput): SmartPlan {
     ? cloneScenarios(input.scenarios)
     : normalizeScenarios(input.inspect);
 
-  // §9.10: `preAllocatedVUs: 0` on arrival-rate scenarios is an explicit marker for "requires --smart"
+  // §9.10: `preAllocatedVUs: 0` on arrival-rate scenarios requires `k6ctl auto`
   if (!smartEnabled) {
     const zeroPreScenarios = Object.entries(baseScenarios)
       .filter(([, scn]) => isArrivalRateExecutor(scn.executor) && scn.preAllocatedVUs === 0)
@@ -318,9 +318,9 @@ export function calculateSmartPlan(input: CalculateSmartPlanInput): SmartPlan {
 
     if (zeroPreScenarios.length > 0) {
       throw new ValidationError(
-        `Scenario(s) ${zeroPreScenarios.map((s) => `"${s}"`).join(', ')} define preAllocatedVUs: 0, which requiere --smart.`,
+        `Scenario(s) ${zeroPreScenarios.map((s) => `"${s}"`).join(', ')} define preAllocatedVUs: 0, which require "k6ctl auto run" / "k6ctl auto plan".`,
         {
-          hint: 'Run with --smart (or enable smart.enabled in k6ctl.yaml), or set preAllocatedVUs >= 1 in the script.',
+          hint: 'Run with `k6ctl auto run` (or preview with `k6ctl auto plan`), or set preAllocatedVUs >= 1 in the script.',
         },
       );
     }

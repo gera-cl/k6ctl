@@ -1,4 +1,5 @@
 import type * as k8s from '@kubernetes/client-node';
+import type { PhaseTimer } from '../../ui/timing';
 import type { ResolvedEnv } from '../config/env';
 import type { LoadedConfig } from '../config/loader';
 import type { CleanupPolicy } from '../config/schema';
@@ -157,6 +158,7 @@ export interface PlanRenderData {
   signals: ScriptSourceSignals;
   effectiveScenarios: Record<string, K6ScenarioConfig>;
   plan: SmartPlan;
+  capabilities?: Partial<ClusterCapabilities>;
   capacity?: CapacityEvaluationResult | null;
   manifestResult: BuildTestRunManifestResult;
   resolvedEnv: ResolvedEnv;
@@ -186,7 +188,7 @@ export interface DeployOptions {
   envFlags?: string[];
   envAtBuild?: boolean;
   envSecret?: boolean;
-  parallelism?: number | 'auto';
+  parallelism?: number;
   smart?: boolean;
   scale?: number;
   maxDuration?: string | number;
@@ -204,10 +206,13 @@ export interface DeployOptions {
   follow?: boolean;
   dryRun?: boolean;
   skipHooks?: boolean;
+  skipBuild?: boolean;
   yes?: boolean;
   k6ctlVersion?: string;
   evaluateCapacity?: boolean;
+  degradeOfflineOnClusterError?: boolean;
   outputStream?: NodeJS.WritableStream;
+  timer?: PhaseTimer;
 }
 
 export interface DeployRunResult {
@@ -240,9 +245,11 @@ export interface CalibrateOptions {
   timeout?: string | number;
   startupTimeout?: string | number;
   stopOnInterrupt?: boolean;
+  skipBuild?: boolean;
   yes?: boolean;
   k6ctlVersion?: string;
   outputStream?: NodeJS.WritableStream;
+  timer?: PhaseTimer;
 }
 
 export interface CalibrateResult {

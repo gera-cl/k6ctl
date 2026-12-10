@@ -154,39 +154,75 @@ describe('CLI v2 program & commands', () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
-  describe('command registration, aliases, and §5.2 short-flag uniqueness', () => {
-    test('registers all v2 commands, aliases (list -> ls, delete -> rm), and history subcommands', () => {
+  describe('command registration, aliases, help groups, and §5.2 short-flag uniqueness', () => {
+    test('registers all v2 commands, aliases (list -> ls, delete -> rm), and auto subcommands', () => {
       const program = createProgram();
       const byName = new Map(program.commands.map((c) => [c.name(), c]));
 
       const expectedCommands = [
-        'init',
-        'doctor',
-        'migrate-config',
-        'completion',
         'run',
-        'plan',
         'render',
-        'calibrate',
+        'auto',
         'ls',
         'status',
         'logs',
         'wait',
         'stop',
         'rm',
-        'history',
+        'init',
+        'doctor',
+        'migrate-config',
+        'completion',
       ];
       for (const name of expectedCommands) {
         expect(byName.has(name)).toBe(true);
       }
 
+      // Moved under `k6ctl auto` — must not exist at top level
+      expect(byName.has('plan')).toBe(false);
+      expect(byName.has('calibrate')).toBe(false);
+      expect(byName.has('history')).toBe(false);
+
       expect(byName.get('ls')?.aliases()).toContain('list');
       expect(byName.get('rm')?.aliases()).toContain('delete');
 
-      const historySubcommands = byName.get('history')?.commands.map((c) => c.name()) ?? [];
+      // Direct run and render have no --smart / --no-smart / --tolerance / --iteration-duration
+      for (const directCmdName of ['run', 'render']) {
+        const optLongs = new Set(byName.get(directCmdName)?.options.map((o) => o.long));
+        expect(optLongs.has('--smart')).toBe(false);
+        expect(optLongs.has('--no-smart')).toBe(false);
+        expect(optLongs.has('--tolerance')).toBe(false);
+        expect(optLongs.has('--iteration-duration')).toBe(false);
+      }
+
+      const autoCmd = byName.get('auto')!;
+      const autoSubByName = new Map(autoCmd.commands.map((c) => [c.name(), c]));
+      expect(Array.from(autoSubByName.keys())).toEqual(
+        expect.arrayContaining(['run', 'plan', 'calibrate', 'history']),
+      );
+
+      const historySubcommands = autoSubByName.get('history')?.commands.map((c) => c.name()) ?? [];
       expect(historySubcommands).toEqual(
         expect.arrayContaining(['ls', 'show', 'rm', 'export', 'import']),
       );
+
+      // Verify grouped --help output
+      const rootHelp = program.helpInformation();
+      expect(rootHelp).toContain('Execution:');
+      expect(rootHelp).toContain('Auto-sizing:');
+      expect(rootHelp).toContain('Cluster Lifecycle:');
+      expect(rootHelp).toContain('Setup & Diagnostics:');
+
+      const runHelp = byName.get('run')!.helpInformation();
+      expect(runHelp).toContain('Execution & Lifecycle Options:');
+      expect(runHelp).toContain('Environment & Script Options:');
+      expect(runHelp).toContain('Overrides & Metadata Options:');
+
+      const autoRunHelp = autoSubByName.get('run')!.helpInformation();
+      expect(autoRunHelp).toContain('Auto-sizing Options:');
+      expect(autoRunHelp).toContain('Execution & Lifecycle Options:');
+      expect(autoRunHelp).toContain('Environment & Script Options:');
+      expect(autoRunHelp).toContain('Overrides & Metadata Options:');
     });
 
     test('enforces strict §5.2 short-flag allowlist and zero collisions across the entire tree', () => {
@@ -241,7 +277,11 @@ describe('CLI v2 program & commands', () => {
       expect(existsSync(yamlPath)).toBe(true);
       expect(existsSync(gitignorePath)).toBe(true);
 
-      // Generated YAML must validate cleanly against v2 Zod schema
+      // Generated YAML must validate cleanly against v2 Zod schema and use `auto:` (not `smart:`)
+      const rawYaml = await fs.readFile(yamlPath, 'utf8');
+      expect(rawYaml).toContain('\nauto:\n');
+      expect(rawYaml).not.toContain('\nsmart:\n');
+      expect(rawYaml).toContain('buildCommand:');
       const loaded = loadConfig({ cwd: tmpDir, env: {} });
       expect(loaded.config.namespace).toBe('perf');
       expect(loaded.config.cleanupPolicy).toBe('on-success');
@@ -303,16 +343,22 @@ describe('CLI v2 program & commands', () => {
   });
 
   describe('completion', () => {
-    test('generates bash, zsh, and fish completion scripts with aliases and subcommands', async () => {
+    test('generates bash, zsh, and fish completion scripts with auto subcommands, aliases, and updated flags', async () => {
       for (const shell of ['bash', 'zsh', 'fish'] as const) {
         const res = await runCliCommand(['completion', shell], { cwd: tmpDir });
         expect(res.stdout).toContain('k6ctl');
+        expect(res.stdout).toContain('auto');
+        expect(res.stdout).toContain('plan');
+        expect(res.stdout).toContain('calibrate');
         expect(res.stdout).toContain('migrate-config');
         expect(res.stdout).toContain('list');
         expect(res.stdout).toContain('delete');
         expect(res.stdout).toContain('history');
         expect(res.stdout).toContain('export');
         expect(res.stdout).toContain('import');
+        expect(res.stdout).toContain('skip-build');
+        expect(res.stdout).not.toContain('--smart');
+        expect(res.stdout).not.toContain('--no-smart');
       }
 
       await expect(runCliCommand(['completion', 'powershell'], { cwd: tmpDir })).rejects.toThrow(
@@ -321,8 +367,8 @@ describe('CLI v2 program & commands', () => {
     });
   });
 
-  describe('history', () => {
-    test('supports ls, show, export, import, and rm end-to-end', async () => {
+  describe('auto history', () => {
+    test('supports ls, show, export, import, and rm end-to-end under k6ctl auto history', async () => {
       const storeDir = path.join(tmpDir, 'history-store');
       const store = new HistoryStore(storeDir);
 
@@ -337,12 +383,12 @@ describe('CLI v2 program & commands', () => {
         },
       );
 
-      // Default `history` invokes `ls`
-      const lsTable = await runCliCommand(['history'], { cwd: tmpDir, historyStore: store });
+      // Default `auto history` invokes `ls`
+      const lsTable = await runCliCommand(['auto', 'history'], { cwd: tmpDir, historyStore: store });
       expect(lsTable.stdout).toContain('checkout.js');
       expect(lsTable.stdout).toContain('abc123def456');
 
-      const lsJson = await runCliCommand(['history', 'ls', '-o', 'json'], {
+      const lsJson = await runCliCommand(['auto', 'history', 'ls', '-o', 'json'], {
         cwd: tmpDir,
         historyStore: store,
       });
@@ -350,8 +396,8 @@ describe('CLI v2 program & commands', () => {
       expect(records).toHaveLength(1);
       expect(records[0].id).toBe(saved.id);
 
-      // `history show` works by codeHash or id
-      const showJson = await runCliCommand(['history', 'show', 'abc123', '-o', 'json'], {
+      // `auto history show` works by codeHash or id
+      const showJson = await runCliCommand(['auto', 'history', 'show', 'abc123', '-o', 'json'], {
         cwd: tmpDir,
         historyStore: store,
       });
@@ -361,14 +407,14 @@ describe('CLI v2 program & commands', () => {
 
       // Export to file
       const exportPath = path.join(tmpDir, 'backup.json');
-      await runCliCommand(['history', 'export', 'backup.json'], {
+      await runCliCommand(['auto', 'history', 'export', 'backup.json'], {
         cwd: tmpDir,
         historyStore: store,
       });
       expect(existsSync(exportPath)).toBe(true);
 
       // Remove all with -y
-      const rmRes = await runCliCommand(['history', 'rm', '--all', '-y', '-o', 'json'], {
+      const rmRes = await runCliCommand(['auto', 'history', 'rm', '--all', '-y', '-o', 'json'], {
         cwd: tmpDir,
         historyStore: store,
       });
@@ -376,7 +422,7 @@ describe('CLI v2 program & commands', () => {
       expect(await store.list()).toHaveLength(0);
 
       // Import back from file
-      const impRes = await runCliCommand(['history', 'import', 'backup.json', '-o', 'json'], {
+      const impRes = await runCliCommand(['auto', 'history', 'import', 'backup.json', '-o', 'json'], {
         cwd: tmpDir,
         historyStore: store,
       });
@@ -439,7 +485,7 @@ describe('CLI v2 program & commands', () => {
       jest.restoreAllMocks();
     });
 
-    test('plan --offline -o json keeps stdout 100% valid JSON without log pollution', async () => {
+    test('auto plan --offline -o json keeps stdout 100% valid JSON without log pollution', async () => {
       const arrivalScript = path.join(tmpDir, 'arrival.js');
       await fs.writeFile(
         arrivalScript,
@@ -462,7 +508,7 @@ export default function () { http.get('https://test.k6.io'); }
       );
 
       const res = await runCliCommand(
-        ['plan', arrivalScript, '--offline', '--iteration-duration', '2s', '-o', 'json', '-v'],
+        ['auto', 'plan', arrivalScript, '--offline', '--iteration-duration', '2s', '-o', 'json', '-v'],
         { cwd: tmpDir, historyStore: new HistoryStore(path.join(tmpDir, 'hist')) },
       );
 
@@ -511,36 +557,103 @@ export default function () { http.get('https://test.k6.io'); }
       expect(joinedArgs).toContain('--http-debug');
     });
 
-    test('run --dry-run --smart --parallelism 3 decouples smart and parallelism and respects --no-smart', async () => {
+    test('separates direct run (smartEnabled=false) from auto run (smartEnabled=true) and rejects --parallelism auto', async () => {
       await fs.writeFile(
         path.join(tmpDir, 'k6ctl.yaml'),
-        'namespace: perf\nsmart:\n  enabled: true\n',
+        'namespace: perf\nparallelism: 4\nauto:\n  tolerance: 3\n',
         'utf8',
       );
 
-      const smartFixed = await runCliCommand(
-        ['run', sampleScript1, '--smart', '--parallelism', '3', '--dry-run', '-o', 'json'],
+      // Direct `k6ctl run` uses config parallelism=4 and smartEnabled=false
+      const directRun = await runCliCommand(
+        ['run', sampleScript1, '--dry-run', '-o', 'json'],
         { cwd: tmpDir, historyStore: new HistoryStore(path.join(tmpDir, 'hist')) },
       );
-      const trSmart = JSON.parse(smartFixed.stdout) as {
+      const trDirect = JSON.parse(directRun.stdout) as {
         spec: { parallelism: number };
         metadata: { namespace: string; annotations: Record<string, string> };
       };
-      expect(trSmart.metadata.namespace).toBe('perf');
-      expect(trSmart.spec.parallelism).toBe(3);
-      expect(JSON.parse(trSmart.metadata.annotations['k6ctl.io/smart-plan']).smartEnabled).toBe(true);
-
-      // --no-smart overrides config smart.enabled: true
-      const noSmart = await runCliCommand(
-        ['run', sampleScript1, '--no-smart', '--dry-run', '-o', 'json'],
-        { cwd: tmpDir, historyStore: new HistoryStore(path.join(tmpDir, 'hist')) },
-      );
-      const trNoSmart = JSON.parse(noSmart.stdout) as {
-        metadata: { annotations: Record<string, string> };
-      };
-      expect(JSON.parse(trNoSmart.metadata.annotations['k6ctl.io/smart-plan']).smartEnabled).toBe(
+      expect(trDirect.metadata.namespace).toBe('perf');
+      expect(trDirect.spec.parallelism).toBe(4);
+      expect(JSON.parse(trDirect.metadata.annotations['k6ctl.io/smart-plan']).smartEnabled).toBe(
         false,
       );
+
+      // `--parallelism auto` is rejected on direct run
+      await expect(
+        runCliCommand(['run', sampleScript1, '--parallelism', 'auto', '--dry-run'], {
+          cwd: tmpDir,
+          historyStore: new HistoryStore(path.join(tmpDir, 'hist')),
+        }),
+      ).rejects.toThrow(ValidationError);
+
+      // `k6ctl auto run` ignores config.parallelism when CLI --parallelism is omitted, and supports passthrough `--`
+      const autoComputed = await runCliCommand(
+        ['auto', 'run', sampleScript1, '--dry-run', '-o', 'json', '--', '--http-debug'],
+        { cwd: tmpDir, historyStore: new HistoryStore(path.join(tmpDir, 'hist')) },
+      );
+      const trAuto = JSON.parse(autoComputed.stdout) as {
+        spec: { parallelism: number; args?: string[]; arguments?: string };
+        metadata: { namespace: string; annotations: Record<string, string> };
+      };
+      expect(trAuto.metadata.namespace).toBe('perf');
+      expect(trAuto.spec.parallelism).toBe(1);
+      expect(JSON.parse(trAuto.metadata.annotations['k6ctl.io/smart-plan']).smartEnabled).toBe(
+        true,
+      );
+      const joinedArgs = trAuto.spec.args ? trAuto.spec.args.join(' ') : (trAuto.spec.arguments ?? '');
+      expect(joinedArgs).toContain('--http-debug');
+
+      // `k6ctl auto run --parallelism 3` fixes pod count while keeping auto sizing enabled
+      const autoPinned = await runCliCommand(
+        ['auto', 'run', sampleScript1, '--parallelism', '3', '--dry-run', '-o', 'json'],
+        { cwd: tmpDir, historyStore: new HistoryStore(path.join(tmpDir, 'hist')) },
+      );
+      const trPinned = JSON.parse(autoPinned.stdout) as {
+        spec: { parallelism: number };
+        metadata: { annotations: Record<string, string> };
+      };
+      expect(trPinned.spec.parallelism).toBe(3);
+      expect(JSON.parse(trPinned.metadata.annotations['k6ctl.io/smart-plan']).smartEnabled).toBe(
+        true,
+      );
+    });
+
+    test('registers --skip-build on run, render, auto run, auto plan, and auto calibrate and skips script.buildCommand when passed', async () => {
+      const program = createProgram();
+      for (const cmdName of ['run', 'render']) {
+        const sub = program.commands.find((c) => c.name() === cmdName);
+        expect(sub?.options.some((o) => o.long === '--skip-build')).toBe(true);
+      }
+      const autoCmd = program.commands.find((c) => c.name() === 'auto')!;
+      for (const subName of ['run', 'plan', 'calibrate']) {
+        const sub = autoCmd.commands.find((c) => c.name() === subName);
+        expect(sub?.options.some((o) => o.long === '--skip-build')).toBe(true);
+      }
+
+      await fs.writeFile(
+        path.join(tmpDir, 'k6ctl.yaml'),
+        'script:\n  buildCommand: node -e "process.exit(42)"\n',
+        'utf8',
+      );
+
+      // Without --skip-build, failing buildCommand aborts auto plan
+      await expect(
+        runCliCommand(['auto', 'plan', sampleScript1, '--offline', '-o', 'json'], {
+          cwd: tmpDir,
+          historyStore: new HistoryStore(path.join(tmpDir, 'hist')),
+        }),
+      ).rejects.toThrow(K6ctlError);
+
+      // With --skip-build, auto plan succeeds without executing buildCommand
+      const res = await runCliCommand(
+        ['auto', 'plan', sampleScript1, '--offline', '--skip-build', '-o', 'json'],
+        {
+          cwd: tmpDir,
+          historyStore: new HistoryStore(path.join(tmpDir, 'hist')),
+        },
+      );
+      expect(JSON.parse(res.stdout).scriptName).toBe(path.basename(sampleScript1));
     });
   });
 
@@ -614,7 +727,7 @@ export default function () { http.get('https://test.k6.io'); }
     test('fails with ValidationError (exit 1) when script file does not exist', async () => {
       let caught: unknown;
       try {
-        await runCliCommand(['plan', 'missing-script.js', '--offline'], { cwd: tmpDir });
+        await runCliCommand(['auto', 'plan', 'missing-script.js', '--offline'], { cwd: tmpDir });
       } catch (e) {
         caught = e;
       }
@@ -666,7 +779,7 @@ export default function () { http.get('https://test.k6.io'); }
 
       try {
         process.exitCode = 0;
-        await main(['node', 'k6ctl', 'plan', path.join(tmpDir, 'nope.js'), '--offline', '-o', 'json']);
+        await main(['node', 'k6ctl', 'auto', 'plan', path.join(tmpDir, 'nope.js'), '--offline', '-o', 'json']);
         expect(process.exitCode).toBe(ExitCode.ERROR);
         expect(capturedStdout).toBe('');
         const parsedErr = JSON.parse(capturedStderr) as {

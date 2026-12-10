@@ -131,6 +131,33 @@ describe('errors & exit codes', () => {
       expect(parsed.error.exitCode).toBe(99);
     });
 
+    test('omits cause and stack for UserAbortError even when verbose is true', () => {
+      const err = new UserAbortError('Deployment cancelled by user.', {
+        cause: new Error('SIGINT'),
+      });
+
+      const table = formatError(err, { output: 'table', verbose: true });
+      expect(table.exitCode).toBe(ExitCode.INTERRUPTED);
+      expect(table.message).toBe('Error: Deployment cancelled by user.');
+      expect(table.message).not.toContain('Cause:');
+      expect(table.message).not.toContain('UserAbortError');
+
+      const jsonRes = formatError(err, { output: 'json', verbose: true });
+      const parsedJson = JSON.parse(jsonRes.message) as { error: Record<string, unknown> };
+      expect(parsedJson.error).toEqual({
+        type: 'UserAbortError',
+        message: 'Deployment cancelled by user.',
+        exitCode: ExitCode.INTERRUPTED,
+      });
+      expect(parsedJson.error.cause).toBeUndefined();
+      expect(parsedJson.error.stack).toBeUndefined();
+
+      const yamlRes = formatError(err, { output: 'yaml', verbose: true });
+      const parsedYaml = yaml.load(yamlRes.message) as { error: Record<string, unknown> };
+      expect(parsedYaml.error.cause).toBeUndefined();
+      expect(parsedYaml.error.stack).toBeUndefined();
+    });
+
     test('handles plain Error and non-Error throwables', () => {
       const plain = formatError(new Error('boom'));
       expect(plain.exitCode).toBe(1);

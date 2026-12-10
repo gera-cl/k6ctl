@@ -134,10 +134,15 @@ export const ScriptPvcConfigSchema = z.object({
 export const ScriptConfigSchema = z.object({
   storage: z.enum(['auto', 'configmap', 'pvc', 'existing-pvc', 'local']).default('auto'),
   pvc: ScriptPvcConfigSchema.prefault({}),
+  dir: z.string().min(1).optional(),
+  include: z.array(z.string().min(1)).default([]),
+  exclude: z.array(z.string().min(1)).default([]),
+  buildCommand: z.string().min(1).optional(),
+  buildWorkingDir: z.string().min(1).optional(),
+  buildTimeout: DurationSchema.default('120s'),
 });
 
-export const SmartConfigSchema = z.object({
-  enabled: z.boolean().default(false),
+export const AutoConfigSchema = z.object({
   iterationDuration: DurationSchema.default('30s'),
   safetyFactor: z.number().positive().default(1.2),
   tolerance: z.number().min(1).default(3),
@@ -181,7 +186,7 @@ export const OutputConfigSchema = z.object({
 });
 
 export const CleanupPolicySchema = z.enum(['on-success', 'always', 'never']);
-export const ParallelismSchema = z.union([z.number().int().positive(), z.literal('auto')]);
+export const ParallelismSchema = z.number().int().positive();
 
 export const K6ctlConfigSchema = z
   .object({
@@ -198,7 +203,7 @@ export const K6ctlConfigSchema = z
     k6: K6ConfigSchema.prefault({}),
     env: z.record(z.string(), EnvValueSchema).default({}),
     script: ScriptConfigSchema.prefault({}),
-    smart: SmartConfigSchema.prefault({}),
+    auto: AutoConfigSchema.prefault({}),
     cluster: ClusterConfigSchema.prefault({}),
     hooks: HooksConfigSchema.prefault({}),
     output: OutputConfigSchema.prefault({}),
@@ -209,6 +214,7 @@ export const K6ctlConfigSchema = z
 
 export type K6ctlConfig = z.infer<typeof K6ctlConfigSchema>;
 export type K6ctlConfigInput = z.input<typeof K6ctlConfigSchema>;
+export type AutoConfig = z.infer<typeof AutoConfigSchema>;
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 export type PodOverrideConfig = z.infer<typeof PodOverrideSchema>;
 export type HookDef = z.infer<typeof HookDefSchema>;
@@ -223,7 +229,7 @@ export function generateK6ctlJsonSchema(): Record<string, unknown> {
 
   return {
     title: 'k6ctl v2 Configuration',
-    description: 'Configuration schema for k6ctl.yaml (v2.0.0)',
+    description: 'Configuration schema for k6ctl.yaml (v2.1.0)',
     ...schema,
   };
 }
