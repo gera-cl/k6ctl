@@ -121,7 +121,7 @@ function formatCalibrateReport(result: CalibrateResult): string {
 
   if (result.warnings.length > 0) {
     lines.push('');
-    lines.push('Avisos:');
+    lines.push('Warnings:');
     for (const w of result.warnings) {
       lines.push(`  ${yellow('⚠')} ${w}`);
     }

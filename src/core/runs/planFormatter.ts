@@ -28,33 +28,33 @@ function formatSourceLine(data: PlanRenderData): string {
 
   switch (plan.source) {
     case 'explicit':
-      sourceLabel = 'explícita (--iteration-duration)';
+      sourceLabel = 'explicit (--iteration-duration)';
       break;
     case 'calibrated': {
       const dateStr = formatDateYmd(historySourceInfo?.recordedAt);
-      sourceLabel = `calibración${dateStr ? ` ${dateStr}` : ''} (code-hash sin cambios)`;
+      sourceLabel = `calibration${dateStr ? ` ${dateStr}` : ''} (code-hash unchanged)`;
       break;
     }
     case 'learned': {
       const dateStr = formatDateYmd(historySourceInfo?.recordedAt);
-      sourceLabel = `historial${dateStr ? ` ${dateStr}` : ''}`;
+      sourceLabel = `history${dateStr ? ` ${dateStr}` : ''}`;
       break;
     }
     default:
-      sourceLabel = 'estimada (config default)';
+      sourceLabel = 'estimated (config default)';
       break;
   }
 
-  return `Fuente: ${sourceLabel} · tolerancia ${plan.tolerance} · QoS ${plan.qos}`;
+  return `Source: ${sourceLabel} · tolerance ${plan.tolerance} · QoS ${plan.qos}`;
 }
 
 function formatCapacityLine(capacity?: CapacityEvaluationResult | null): string | null {
   if (!capacity) return null;
   if (capacity.method === 'skipped') {
-    return `Capacidad: ${dim('omitida (capacityCheck=off)')}`;
+    return `Capacity: ${dim('skipped (capacityCheck=off)')}`;
   }
   if (capacity.method === 'events-only') {
-    return `Capacidad: ${yellow('solo eventos post-despliegue')} (sin permisos RBAC para nodos/cuotas)`;
+    return `Capacity: ${yellow('post-deploy events only')} (no RBAC permissions for nodes/quotas)`;
   }
 
   const parts: string[] = [];
@@ -65,17 +65,17 @@ function formatCapacityLine(capacity?: CapacityEvaluationResult | null): string 
       (capacity.maxPodsFittable === null || capacity.maxPodsFittable >= capacity.requestedPods);
     parts.push(
       nodesOk
-        ? `nodos elegibles ${green('✔')} (${capacity.eligibleNodeCount})`
-        : `nodos elegibles ${capacity.shouldBlock ? red('✖') : yellow('⚠')}`,
+        ? `eligible nodes ${green('✔')} (${capacity.eligibleNodeCount})`
+        : `eligible nodes ${capacity.shouldBlock ? red('✖') : yellow('⚠')}`,
     );
   }
   if (capacity.method === 'nodes+quotas' || capacity.method === 'quotas') {
     const quotaOk =
       capacity.quotaViolations.length === 0 && capacity.limitRangeViolations.length === 0;
-    parts.push(quotaOk ? `cuota ${green('✔')}` : `cuota ${red('✖')}`);
+    parts.push(quotaOk ? `quota ${green('✔')}` : `quota ${red('✖')}`);
   }
 
-  return `Capacidad: ${parts.join(' · ')}`;
+  return `Capacity: ${parts.join(' · ')}`;
 }
 
 /**
@@ -86,13 +86,13 @@ export function formatPlanTable(data: PlanRenderData): string {
   const lines: string[] = [];
 
   const headers = [
-    'Escenario',
-    'executor',
-    'TPS pico',
-    'iter avg/p95',
-    'preAlloc',
-    'maxVUs',
-    'ventana',
+    'SCENARIO',
+    'EXECUTOR',
+    'PEAK TPS',
+    'ITER AVG/P95',
+    'PREALLOC',
+    'MAXVUS',
+    'WINDOW',
   ];
 
   const rows = plan.scenarios.map((scn) => {
@@ -126,7 +126,7 @@ export function formatPlanTable(data: PlanRenderData): string {
 
   lines.push('');
   lines.push(
-    `Pico concurrente: ${bold(formatNumberSpaced(plan.peakConcurrentMaxVUs))} VUs (${formatNumberSpaced(plan.peakConcurrentPreAllocatedVUs)} preasignados)`,
+    `Concurrent peak: ${bold(formatNumberSpaced(plan.peakConcurrentMaxVUs))} VUs (${formatNumberSpaced(plan.peakConcurrentPreAllocatedVUs)} pre-allocated)`,
   );
 
   let runnerLine = `Runners: ${bold(String(plan.parallelism))} pod${plan.parallelism === 1 ? '' : 's'} × ${formatNumberSpaced(plan.vusPerPod)} VUs`;
@@ -134,9 +134,9 @@ export function formatPlanTable(data: PlanRenderData): string {
     const mbPerVu = Math.round((plan.podResources.memoryPerVUBytes / (1024 * 1024)) * 10) / 10;
     const srcLabel =
       plan.podResources.memoryPerVUSource === 'calibrated'
-        ? 'calibrado'
+        ? 'calibrated'
         : plan.podResources.memoryPerVUSource === 'learned'
-          ? 'historial'
+          ? 'history'
           : 'config';
     const cpuPart = plan.podResources.requests.cpu
       ? `cpu ${plan.podResources.requests.cpu}/${plan.podResources.limits.cpu ?? plan.podResources.requests.cpu}, `
@@ -158,7 +158,7 @@ export function formatPlanTable(data: PlanRenderData): string {
   const uniqueWarnings = Array.from(new Set(allWarnings));
 
   if (uniqueWarnings.length > 0) {
-    lines.push('Avisos:');
+    lines.push('Warnings:');
     for (const msg of uniqueWarnings) {
       lines.push(`  ${yellow('⚠')} ${msg}`);
     }
@@ -189,12 +189,12 @@ export function formatCapacityFailure(capacity: CapacityEvaluationResult): strin
     const availText =
       capacity.maxPodsFittable !== null ? String(capacity.maxPodsFittable) : '0';
     lines.push(
-      `${red('✖')} El plan requiere ${capacity.requestedPods} pods${cpuPart}${memPart}; hay capacidad para ${availText}.`,
+      `${red('✖')} Plan requires ${capacity.requestedPods} pod${capacity.requestedPods === 1 ? '' : 's'}${cpuPart}${memPart}; available capacity is ${availText}.`,
     );
   }
 
   if (capacity.alternatives.length > 0) {
-    lines.push('  Opciones:');
+    lines.push('  Options:');
     capacity.alternatives.forEach((alt, idx) => {
       const letter = String.fromCharCode(97 + idx);
       lines.push(`   ${letter}) ${alt.description}`);
@@ -212,7 +212,7 @@ export function formatEfficiencyReport(
   savedToHistory = false,
 ): string {
   const lines: string[] = [];
-  lines.push(bold('Eficiencia del generador de carga'));
+  lines.push(bold('Load generator efficiency'));
 
   const nameWidth = Math.max(
     'Global'.length,
@@ -220,55 +220,55 @@ export function formatEfficiencyReport(
   );
 
   lines.push(
-    `  ${'Global'.padEnd(nameWidth)}  VUs pico real ${formatNumberSpaced(report.globalPeakVUs)} / ${formatNumberSpaced(report.globalPlannedMaxVUs)} maxVUs (${Math.round(report.globalUtilizationPct)}%)`,
+    `  ${'Global'.padEnd(nameWidth)}  actual peak VUs ${formatNumberSpaced(report.globalPeakVUs)} / ${formatNumberSpaced(report.globalPlannedMaxVUs)} maxVUs (${Math.round(report.globalUtilizationPct)}%)`,
   );
 
   for (const scn of report.scenarios) {
     let statusBadge = '';
     if (scn.status === 'saturated') {
-      statusBadge = ` ${red('✖ saturado')}`;
+      statusBadge = ` ${red('✖ saturated')}`;
     } else if (scn.status === 'near_ceiling') {
-      statusBadge = ` ${yellow('⚠ cerca del techo')}`;
+      statusBadge = ` ${yellow('⚠ near ceiling')}`;
     }
 
     lines.push(
-      `  ${scn.name.padEnd(nameWidth)}  maxVUs ${formatNumberSpaced(scn.plannedMaxVUs)} · VUs est. ~${formatNumberSpaced(scn.estimatedVUs)} (${Math.round(scn.utilizationPct)}%) · dropped ${formatNumberSpaced(scn.dropped)}${statusBadge}`,
+      `  ${scn.name.padEnd(nameWidth)}  maxVUs ${formatNumberSpaced(scn.plannedMaxVUs)} · est. VUs ~${formatNumberSpaced(scn.estimatedVUs)} (${Math.round(scn.utilizationPct)}%) · dropped ${formatNumberSpaced(scn.dropped)}${statusBadge}`,
     );
   }
 
   if (report.pods) {
     const cpuPart =
       report.pods.peakCpuPct !== undefined
-        ? `CPU pico ${Math.round(report.pods.peakCpuPct)}%`
+        ? `peak CPU ${Math.round(report.pods.peakCpuPct)}%`
         : undefined;
     const memPart =
       report.pods.peakMemoryPct !== undefined
-        ? `memoria pico ${Math.round(report.pods.peakMemoryPct)}%`
+        ? `peak memory ${Math.round(report.pods.peakMemoryPct)}%`
         : undefined;
     const metricsText = [cpuPart, memPart].filter(Boolean).join(', ');
     const assessmentLabel =
       report.pods.assessment === 'oversized'
-        ? 'sobredimensionados'
+        ? 'oversized'
         : report.pods.assessment === 'constrained'
-          ? 'limitados'
-          : 'balanceados';
+          ? 'constrained'
+          : 'balanced';
     lines.push(`  Pods: ${metricsText}  → ${assessmentLabel}`);
   }
 
   if (report.diagnosis.category !== 'healthy') {
     const diagColor = report.diagnosis.reliable ? yellow : red;
-    lines.push(`  Diagnóstico: ${diagColor(report.diagnosis.summary)}`);
+    lines.push(`  Diagnosis: ${diagColor(report.diagnosis.summary)}`);
     for (const reason of report.diagnosis.reasons) {
       lines.push(`    - ${reason}`);
     }
   }
 
   if (report.recommendations.length > 0) {
-    lines.push(`Recomendación: ${report.recommendations.join('; ')}`);
+    lines.push(`Recommendation: ${report.recommendations.join('; ')}`);
   }
 
   if (savedToHistory) {
-    lines.push(gray('(guardado en el historial; el próximo k6ctl auto run lo usará)'));
+    lines.push(gray('(saved to history; next k6ctl auto run will use it)'));
   }
 
   return lines.join('\n');
@@ -291,10 +291,10 @@ export function formatRunSummary(result: WaitResult): string {
 
   const durationText = formatDuration(Math.round(result.durationSec));
   const stageText = result.detached ? 'detached' : result.stage || result.result;
-  lines.push(`${icon} ${bold(result.runName)}  ${stageText} en ${durationText}`);
+  lines.push(`${icon} ${bold(result.runName)}  ${stageText} in ${durationText}`);
 
   if (result.failureReason) {
-    lines.push(`  Motivo: ${red(result.failureReason)}`);
+    lines.push(`  Reason: ${red(result.failureReason)}`);
   }
 
   // Runners status
@@ -312,23 +312,23 @@ export function formatRunSummary(result: WaitResult): string {
       lines.push(`    - ${r.podName}: ${red(reasonPart)}`);
     }
   } else if (!result.detached) {
-    lines.push(`  Runners: 0/${result.expectedParallelism} reportados`);
+    lines.push(`  Runners: 0/${result.expectedParallelism} reported`);
   }
 
   // Thresholds status (explicitly noting per-runner evaluation per §8.3)
   const failedThresholds = result.aggregated?.thresholdsFailed ?? [];
   if (result.exitCode === ExitCode.THRESHOLDS_FAILED || failedThresholds.length > 0) {
-    lines.push(`  Thresholds: ${red('✖')} fallidos (evaluados independientemente por cada runner)`);
+    lines.push(`  Thresholds: ${red('✖')} failed (evaluated independently per runner)`);
     for (const th of failedThresholds) {
       lines.push(`    - ${th}`);
     }
   } else if (result.exitCode === ExitCode.OK) {
-    lines.push(`  Thresholds: ${green('✔')} (evaluados independientemente por cada runner)`);
+    lines.push(`  Thresholds: ${green('✔')} (evaluated independently per runner)`);
   }
 
   // Log diagnostics
   if (result.logDiagnostics.length > 0) {
-    lines.push(`  Diagnóstico de logs:`);
+    lines.push(`  Log diagnostics:`);
     for (const diag of result.logDiagnostics) {
       const badge = diag.severity === 'error' ? red('✖') : yellow('⚠');
       lines.push(`    ${badge} ${diag.message} (x${diag.occurrences}) — ${diag.suggestion}`);
@@ -349,11 +349,11 @@ export function formatRunSummary(result: WaitResult): string {
   // Cleanup / debugging hint
   if (!result.detached) {
     if (result.cleanedUp) {
-      lines.push(dim(`  Limpieza: TestRun "${result.runName}" eliminado (${result.cleanupPolicy}).`));
+      lines.push(dim(`  Cleanup: TestRun "${result.runName}" deleted (${result.cleanupPolicy}).`));
     } else if (result.exitCode !== ExitCode.OK) {
       lines.push(
         dim(
-          `  Recursos conservados (${result.cleanupPolicy}). Inspecciona logs con: k6ctl logs ${result.runName} -n ${result.namespace}`,
+          `  Resources preserved (${result.cleanupPolicy}). Inspect logs with: k6ctl logs ${result.runName} -n ${result.namespace}`,
         ),
       );
     }

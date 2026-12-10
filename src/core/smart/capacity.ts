@@ -569,7 +569,7 @@ function evaluateResourceQuotas(
               resource: key,
               needed: String(requestedPods),
               available: String(avail),
-              message: `ResourceQuota "${quotaName}" (${key}): requiere ${requestedPods} pods, disponibles ${avail}.`,
+              message: `ResourceQuota "${quotaName}" (${key}): requires ${requestedPods} pod(s), ${avail} available.`,
             });
           }
         }
@@ -588,7 +588,7 @@ function evaluateResourceQuotas(
             resource: key,
             needed: formatMillisToK8sCpu(needed),
             available: formatMillisToK8sCpu(avail),
-            message: `ResourceQuota "${quotaName}" (${key}): requiere ${formatMillisToK8sCpu(needed)}, disponible ${formatMillisToK8sCpu(avail)}.`,
+            message: `ResourceQuota "${quotaName}" (${key}): requires ${formatMillisToK8sCpu(needed)}, ${formatMillisToK8sCpu(avail)} available.`,
           });
         }
       }
@@ -606,7 +606,7 @@ function evaluateResourceQuotas(
             resource: key,
             needed: formatBytesToK8sMemory(needed),
             available: formatBytesToK8sMemory(avail),
-            message: `ResourceQuota "${quotaName}" (${key}): requiere ${formatBytesToK8sMemory(needed)}, disponible ${formatBytesToK8sMemory(avail)}.`,
+            message: `ResourceQuota "${quotaName}" (${key}): requires ${formatBytesToK8sMemory(needed)}, ${formatBytesToK8sMemory(avail)} available.`,
           });
         }
       }
@@ -626,7 +626,7 @@ function evaluateResourceQuotas(
           resource: 'limits.cpu',
           needed: formatMillisToK8sCpu(needed),
           available: formatMillisToK8sCpu(avail),
-          message: `ResourceQuota "${quotaName}" (limits.cpu): requiere ${formatMillisToK8sCpu(needed)}, disponible ${formatMillisToK8sCpu(avail)}.`,
+          message: `ResourceQuota "${quotaName}" (limits.cpu): requires ${formatMillisToK8sCpu(needed)}, ${formatMillisToK8sCpu(avail)} available.`,
         });
       }
     }
@@ -645,7 +645,7 @@ function evaluateResourceQuotas(
           resource: 'limits.memory',
           needed: formatBytesToK8sMemory(needed),
           available: formatBytesToK8sMemory(avail),
-          message: `ResourceQuota "${quotaName}" (limits.memory): requiere ${formatBytesToK8sMemory(needed)}, disponible ${formatBytesToK8sMemory(avail)}.`,
+          message: `ResourceQuota "${quotaName}" (limits.memory): requires ${formatBytesToK8sMemory(needed)}, ${formatBytesToK8sMemory(avail)} available.`,
         });
       }
     }
@@ -678,7 +678,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'cpu',
-            message: `LimitRange "${lrName}" (${scope}): requests.cpu (${formatMillisToK8sCpu(podReqCpuMillis)}) es menor que el mínimo (${formatMillisToK8sCpu(minCpu)}).`,
+            message: `LimitRange "${lrName}" (${scope}): requests.cpu (${formatMillisToK8sCpu(podReqCpuMillis)}) is below minimum (${formatMillisToK8sCpu(minCpu)}).`,
           });
         }
         if (podLimCpuMillis > 0 && podLimCpuMillis < minCpu) {
@@ -686,7 +686,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'cpu',
-            message: `LimitRange "${lrName}" (${scope}): limits.cpu (${formatMillisToK8sCpu(podLimCpuMillis)}) es menor que el mínimo (${formatMillisToK8sCpu(minCpu)}).`,
+            message: `LimitRange "${lrName}" (${scope}): limits.cpu (${formatMillisToK8sCpu(podLimCpuMillis)}) is below minimum (${formatMillisToK8sCpu(minCpu)}).`,
           });
         }
       }
@@ -698,7 +698,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'cpu',
-            message: `LimitRange "${lrName}" (${scope}): requests.cpu (${formatMillisToK8sCpu(podReqCpuMillis)}) supera el máximo (${formatMillisToK8sCpu(maxCpu)}).`,
+            message: `LimitRange "${lrName}" (${scope}): requests.cpu (${formatMillisToK8sCpu(podReqCpuMillis)}) exceeds maximum (${formatMillisToK8sCpu(maxCpu)}).`,
           });
         }
         if (podLimCpuMillis > maxCpu) {
@@ -706,7 +706,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'cpu',
-            message: `LimitRange "${lrName}" (${scope}): limits.cpu (${formatMillisToK8sCpu(podLimCpuMillis)}) supera el máximo (${formatMillisToK8sCpu(maxCpu)}).`,
+            message: `LimitRange "${lrName}" (${scope}): limits.cpu (${formatMillisToK8sCpu(podLimCpuMillis)}) exceeds maximum (${formatMillisToK8sCpu(maxCpu)}).`,
           });
         }
       }
@@ -718,7 +718,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'memory',
-            message: `LimitRange "${lrName}" (${scope}): requests.memory (${formatBytesToK8sMemory(podReqMemBytes)}) es menor que el mínimo (${formatBytesToK8sMemory(minMem)}).`,
+            message: `LimitRange "${lrName}" (${scope}): requests.memory (${formatBytesToK8sMemory(podReqMemBytes)}) is below minimum (${formatBytesToK8sMemory(minMem)}).`,
           });
         }
         if (podLimMemBytes > 0 && podLimMemBytes < minMem) {
@@ -726,7 +726,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'memory',
-            message: `LimitRange "${lrName}" (${scope}): limits.memory (${formatBytesToK8sMemory(podLimMemBytes)}) es menor que el mínimo (${formatBytesToK8sMemory(minMem)}).`,
+            message: `LimitRange "${lrName}" (${scope}): limits.memory (${formatBytesToK8sMemory(podLimMemBytes)}) is below minimum (${formatBytesToK8sMemory(minMem)}).`,
           });
         }
       }
@@ -738,7 +738,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'memory',
-            message: `LimitRange "${lrName}" (${scope}): requests.memory (${formatBytesToK8sMemory(podReqMemBytes)}) supera el máximo (${formatBytesToK8sMemory(maxMem)}).`,
+            message: `LimitRange "${lrName}" (${scope}): requests.memory (${formatBytesToK8sMemory(podReqMemBytes)}) exceeds maximum (${formatBytesToK8sMemory(maxMem)}).`,
           });
         }
         if (podLimMemBytes > maxMem) {
@@ -746,7 +746,7 @@ function evaluateLimitRanges(
             limitRangeName: lrName,
             scope,
             resource: 'memory',
-            message: `LimitRange "${lrName}" (${scope}): limits.memory (${formatBytesToK8sMemory(podLimMemBytes)}) supera el máximo (${formatBytesToK8sMemory(maxMem)}).`,
+            message: `LimitRange "${lrName}" (${scope}): limits.memory (${formatBytesToK8sMemory(podLimMemBytes)}) exceeds maximum (${formatBytesToK8sMemory(maxMem)}).`,
           });
         }
       }
@@ -854,7 +854,7 @@ function buildAlternatives(params: {
           : '';
       alternatives.push({
         kind: 'larger-pods',
-        description: `Aumentar auto.maxVUsPerPod a ${suggestedMaxVUsPerPod}${sizingNote} → ${targetPods} pods`,
+        description: `Increase auto.maxVUsPerPod to ${suggestedMaxVUsPerPod}${sizingNote} → ${targetPods} pods`,
         resultingPods: targetPods,
         suggestedMaxVUsPerPod,
       });
@@ -869,10 +869,10 @@ function buildAlternatives(params: {
     const usageParts: string[] = [];
     if (totalCpu > 0) usageParts.push(`${formatMillisToK8sCpu(totalCpu)} CPU`);
     if (totalMem > 0) usageParts.push(`${formatBytesToK8sMemory(totalMem)} RAM`);
-    const usageSuffix = usageParts.length > 0 ? ` usando ~${usageParts.join(', ')}` : '';
+    const usageSuffix = usageParts.length > 0 ? ` using ~${usageParts.join(', ')}` : '';
     alternatives.push({
       kind: 'wait-active-runs',
-      description: `Hay ${activeTestRuns.length} TestRun(s) activo(s) (usuario: ${users})${usageSuffix}`,
+      description: `${activeTestRuns.length} active TestRun(s) (user: ${users})${usageSuffix}`,
     });
   }
 
@@ -1007,7 +1007,7 @@ export async function evaluateClusterCapacity(
     if (totalMem > 0) resourceParts.push(`~${formatBytesToK8sMemory(totalMem)} RAM`);
     const resourceText = resourceParts.length > 0 ? ` (${resourceParts.join(', ')})` : '';
     warnings.push(
-      `${activeTestRuns.length} TestRun(s) activo(s) en el namespace "${namespace}" (usuario: ${users})${resourceText}; pueden competir por recursos y afectar las métricas del SUT.`,
+      `${activeTestRuns.length} active TestRun(s) in namespace "${namespace}" (user: ${users})${resourceText}; they may compete for resources and affect SUT metrics.`,
     );
   }
 
@@ -1042,13 +1042,13 @@ export async function evaluateClusterCapacity(
 
     if (eligibleNodeCount === 0) {
       reasons.push(
-        'No hay nodos elegibles que cumplan nodeSelector, tolerations, nodeAffinity y estado Ready/schedulable.',
+        'No eligible nodes match nodeSelector, tolerations, nodeAffinity, and Ready/schedulable state.',
       );
     } else if (!singlePodFitsEligibleNode) {
       reasons.push(
-        `Un pod individual (${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU, ${formatBytesToK8sMemory(
+        `A single pod (${formatMillisToK8sCpu(footprint.requestCpuMillis)} CPU, ${formatBytesToK8sMemory(
           footprint.requestMemoryBytes,
-        )} RAM) supera la capacidad allocatable de todos los nodos elegibles (${eligibleNodeCount}).`,
+        )} RAM) exceeds the allocatable capacity of all eligible nodes (${eligibleNodeCount}).`,
       );
     } else if (!nodesFit) {
       const cpuStr =
@@ -1057,9 +1057,9 @@ export async function evaluateClusterCapacity(
         footprint.requestMemoryBytes > 0
           ? ` / ${formatBytesToK8sMemory(footprint.requestMemoryBytes)} RAM`
           : '';
-      const separateNote = separate ? ' (con separate=true: máx 1 pod por nodo)' : '';
+      const separateNote = separate ? ' (with separate=true: max 1 pod per node)' : '';
       reasons.push(
-        `El plan requiere ${requestedPods} pods${cpuStr}${memStr}${separateNote}; hay capacidad inmediata para ${nodeMaxPodsFittable}.`,
+        `Plan requires ${requestedPods} pod${requestedPods === 1 ? '' : 's'}${cpuStr}${memStr}${separateNote}; immediate capacity is ${nodeMaxPodsFittable}.`,
       );
     }
   }
@@ -1112,7 +1112,7 @@ export async function evaluateClusterCapacity(
   } else {
     method = 'events-only';
     warnings.push(
-      'No hay permisos RBAC para inspeccionar nodos ni cuotas; se monitorearán eventos FailedScheduling tras el despliegue.',
+      'No RBAC permissions to inspect nodes or quotas; FailedScheduling events will be monitored after deployment.',
     );
   }
 
@@ -1155,7 +1155,7 @@ export async function evaluateClusterCapacity(
         fits = false;
         shouldBlock = false;
         warnings.push(
-          `Capacidad inmediata de nodos insuficiente (${nodeMaxPodsFittable}/${requestedPods} pods), pero cluster.autoscaling está activo; el cluster podrá escalar nodos nuevos.`,
+          `Immediate node capacity is insufficient (${nodeMaxPodsFittable}/${requestedPods} pods), but cluster.autoscaling is enabled; the cluster can scale new nodes.`,
         );
       } else {
         fits = false;

@@ -294,8 +294,8 @@ describe('deploy: prepareRunPlan, executeRun, executeCalibrate', () => {
     // Formatters produce expected sections
     const planText = formatPlanTable(planData);
     expect(planText).toContain('checkout');
-    expect(planText).toContain('calibración');
-    expect(planText).toContain('Pico concurrente:');
+    expect(planText).toContain('calibration');
+    expect(planText).toContain('Concurrent peak:');
   });
 
   test('prepareRunPlan fails fatally on invalid .env file (fix B2) and fails without TTY when script omitted (fix B10)', async () => {
@@ -391,7 +391,7 @@ describe('deploy: prepareRunPlan, executeRun, executeCalibrate', () => {
       limitRangeViolations: [],
       activeTestRuns: [],
       warnings: [],
-      reasons: ['El plan requiere 12 pods × 2 CPU; hay capacidad para 6.'],
+      reasons: ['Plan requires 12 pods × 2 CPU; immediate capacity is 6.'],
       alternatives: [
         {
           kind: 'reduce-tolerance',
@@ -403,7 +403,7 @@ describe('deploy: prepareRunPlan, executeRun, executeCalibrate', () => {
     };
 
     const capOut = formatCapacityFailure(blockedCap);
-    expect(capOut).toContain('El plan requiere 12 pods');
+    expect(capOut).toContain('Plan requires 12 pods');
     expect(capOut).toContain('a) --tolerance 2');
 
     let caught: unknown;
@@ -1722,14 +1722,14 @@ describe('runs list, logs, status, and efficiency formatter smoke checks', () =>
           summary: 'OK',
           reasons: [],
         },
-        recommendations: ['checkout: aumentar --tolerance a 4'],
+        recommendations: ['checkout: increase --tolerance to 4'],
       },
       true,
     );
 
-    expect(effText).toContain('Eficiencia del generador de carga');
-    expect(effText).toContain('cerca del techo');
-    expect(effText).toContain('sobredimensionados');
-    expect(effText).toContain('guardado en el historial; el próximo k6ctl auto run lo usará');
+    expect(effText).toContain('Load generator efficiency');
+    expect(effText).toContain('near ceiling');
+    expect(effText).toContain('oversized');
+    expect(effText).toContain('saved to history; next k6ctl auto run will use it');
   });
 });

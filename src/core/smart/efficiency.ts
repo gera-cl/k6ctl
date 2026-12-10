@@ -145,12 +145,12 @@ export function buildEfficiencyReport(input: BuildEfficiencyReportInput): Effici
 
     if (recommendedMaxVUs !== undefined) {
       recommendations.push(
-        `${scnPlan.name}: reducir maxVUs a ${recommendedMaxVUs} (utilización estimada ${utilizationPct}%).`,
+        `${scnPlan.name}: reduce maxVUs to ${recommendedMaxVUs} (estimated utilization ${utilizationPct}%).`,
       );
     }
     if (recommendedTolerance !== undefined) {
       recommendations.push(
-        `${scnPlan.name}: aumentar --tolerance a ${recommendedTolerance} (${dropped > 0 ? `${dropped} iteraciones descartadas` : `utilización ${utilizationPct}% cerca del techo`}).`,
+        `${scnPlan.name}: increase --tolerance to ${recommendedTolerance} (${dropped > 0 ? `${dropped} dropped iterations` : `${utilizationPct}% utilization near ceiling`}).`,
       );
     }
   }
@@ -167,74 +167,74 @@ export function buildEfficiencyReport(input: BuildEfficiencyReportInput): Effici
   if (hasOom || highCpu || highMem) {
     const reasons: string[] = [];
     if (hasOom) {
-      reasons.push(`Pods con OOMKilled: ${oomPods.join(', ')}.`);
+      reasons.push(`Pods OOMKilled: ${oomPods.join(', ')}.`);
     }
     if (highCpu && pods?.peakCpuPct !== undefined) {
-      reasons.push(`CPU pico de pods en ${pods.peakCpuPct}% (posible throttling CFS).`);
+      reasons.push(`Peak pod CPU at ${pods.peakCpuPct}% (possible CFS throttling).`);
     }
     if (highMem && pods?.peakMemoryPct !== undefined) {
-      reasons.push(`Memoria pico de pods en ${pods.peakMemoryPct}% (riesgo de OOM).`);
+      reasons.push(`Peak pod memory at ${pods.peakMemoryPct}% (OOM risk).`);
     }
     if (hasDropped) {
-      reasons.push(`Se descartaron ${aggregated.totalDropped} iteraciones.`);
+      reasons.push(`${aggregated.totalDropped} iterations dropped.`);
     }
 
     diagnosis = {
       category: 'generator_bottleneck',
       reliable: false,
-      summary: 'Cuello de botella en el generador de carga (resultado no confiable).',
+      summary: 'Load generator bottleneck detected (unreliable result).',
       reasons,
     };
 
     if (hasOom || highMem) {
       recommendations.push(
-        'Aumentar memoria de los runners, activar discardResponseBodies o reducir auto.maxVUsPerPod.',
+        'Increase runner memory, enable discardResponseBodies, or reduce auto.maxVUsPerPod.',
       );
     }
     if (highCpu) {
       recommendations.push(
-        'Aumentar CPU de los runners o incrementar parallelism para evitar throttling del generador.',
+        'Increase runner CPU or parallelism to avoid generator throttling.',
       );
     }
   } else if (hasDegradation) {
     const reasons = degradedScenarios.map(
       (d) =>
-        `Escenario "${d.name}": duración media ${d.measuredSec}s frente a línea base ${d.baselineSec}s (${d.ratio}x).`,
+        `Scenario "${d.name}": average duration ${d.measuredSec}s vs baseline ${d.baselineSec}s (${d.ratio}x).`,
     );
     if (pods?.peakCpuPct !== undefined) {
-      reasons.push(`CPU pico de los generadores baja (${pods.peakCpuPct}%).`);
+      reasons.push(`Low peak generator CPU (${pods.peakCpuPct}%).`);
     }
     if (hasDropped) {
       reasons.push(
-        `Se descartaron ${aggregated.totalDropped} iteraciones al alcanzar maxVUs durante la degradación.`,
+        `${aggregated.totalDropped} iterations dropped after hitting maxVUs during degradation.`,
       );
     }
 
     diagnosis = {
       category: 'sut_degradation',
       reliable: true,
-      summary: 'Degradación del SUT detectada con generadores saludables (resultado válido).',
+      summary: 'SUT degradation detected with healthy generators (valid result).',
       reasons,
     };
   } else if (hasDropped) {
     diagnosis = {
       category: 'insufficient_vus',
       reliable: false,
-      summary: 'maxVUs insuficiente: k6 descartó iteraciones con pods saludables.',
-      reasons: [`Total de iteraciones descartadas: ${aggregated.totalDropped}.`],
+      summary: 'Insufficient maxVUs: k6 dropped iterations with healthy pods.',
+      reasons: [`Total dropped iterations: ${aggregated.totalDropped}.`],
     };
   } else {
     diagnosis = {
       category: 'healthy',
       reliable: true,
-      summary: 'Ejecución saludable sin cuellos de botella ni iteraciones descartadas.',
+      summary: 'Healthy run with no bottlenecks or dropped iterations.',
       reasons: [],
     };
   }
 
   if (pods?.assessment === 'oversized') {
     recommendations.push(
-      `Pods sobredimensionados (CPU pico ${pods.peakCpuPct ?? 'n/a'}%, memoria pico ${pods.peakMemoryPct ?? 'n/a'}%): considerar reducir recursos o parallelism.`,
+      `Oversized pods (peak CPU ${pods.peakCpuPct ?? 'n/a'}%, peak memory ${pods.peakMemoryPct ?? 'n/a'}%): consider reducing resources or parallelism.`,
     );
   }
 

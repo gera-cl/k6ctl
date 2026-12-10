@@ -157,7 +157,7 @@ describe('smart efficiency & diagnosis (§9.8)', () => {
     expect(report.diagnosis.reasons.some((r) => r.includes('OOMKilled'))).toBe(true);
     expect(report.pods?.assessment).toBe('constrained');
     expect(report.recommendations.some((r) => /CPU/i.test(r))).toBe(true);
-    expect(report.recommendations.some((r) => /memoria/i.test(r) && r.includes('auto.maxVUsPerPod'))).toBe(true);
+    expect(report.recommendations.some((r) => /memory/i.test(r) && r.includes('auto.maxVUsPerPod'))).toBe(true);
   });
 
   test('diagnoses healthy run cleanly when no degradation, drops, or pod pressure occur', () => {
