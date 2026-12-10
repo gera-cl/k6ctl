@@ -1,6 +1,6 @@
 {
   "name": "k6ctl",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "CLI tool to run k6 tests on Kubernetes using k6-operator",
   "main": "dist/cli.js",
   "bin": {
@@ -29,16 +29,16 @@
     "cli"
   ],
   "author": {
-    "name": "Germán Hernández",
+    "name": "Germán",
     "url": "https://github.com/gera-cl"
   },
   "contributors": [
     {
-      "name": "Alejandro Arévalo Sánchez",
+      "name": "Alejandro",
       "url": "https://github.com/aarevalo2017"
     },
     {
-      "name": "Alex Eduardo Moreno Gamboa",
+      "name": "Alex",
       "url": "https://github.com/aemoreno-byte"
     }
   ],

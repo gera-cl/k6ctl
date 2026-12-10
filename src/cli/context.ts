@@ -47,7 +47,7 @@ export function getK6ctlVersion(): string {
     }
   }
 
-  cachedVersion = '2.1.1';
+  cachedVersion = '2.1.2';
   return cachedVersion;
 }
 
